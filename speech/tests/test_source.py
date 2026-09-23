@@ -69,3 +69,22 @@ def test_hls_source_gives_up_after_consecutive_empty_connections():
 def test_hls_source_describe_names_the_url():
     assert HlsSource("u").describe() == {"url": "u"}
     assert FileSource("f.wav").describe() == {"file": "f.wav"}
+
+
+def test_hls_source_retries_a_failed_resolve():
+    calls: list[str] = []
+
+    def resolve(url: str) -> str:
+        calls.append(url)
+        if len(calls) == 1:
+            raise SourceError("yt-dlp failed")
+        return "manifest"
+
+    source = HlsSource("u", resolve=resolve, spawn=lambda m: FakeProc(b"\x00" * FRAME_BYTES * 2), sleep=lambda s: None)
+    frames = []
+    for frame in source.frames():
+        frames.append(frame)
+        if len(frames) == 2:
+            source.stop()
+    assert len(frames) == 2
+    assert len(calls) == 2

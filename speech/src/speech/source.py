@@ -34,12 +34,15 @@ def read_frames(stream: BinaryIO) -> Iterator[bytes]:
 
 def resolve_hls(url: str) -> str:
     # --remote-components: yt-dlp's JS-challenge solver; without it YouTube hides some formats.
-    result = subprocess.run(
-        ["yt-dlp", "-g", "-f", "bestaudio/best", "--no-playlist", "--no-warnings", "--remote-components", "ejs:github", url],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    try:
+        result = subprocess.run(
+            ["yt-dlp", "-g", "-f", "bestaudio/best", "--no-playlist", "--no-warnings", "--remote-components", "ejs:github", url],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SourceError("yt-dlp timed out resolving the stream") from exc
     if result.returncode != 0:
         raise SourceError(f"yt-dlp failed: {result.stderr.strip()[-500:]}")
     lines = [line for line in result.stdout.splitlines() if line.strip()]
@@ -90,7 +93,16 @@ class HlsSource:
     def frames(self) -> Iterator[bytes]:
         failures = 0
         while not self._stopped:
-            proc = self._spawn(self._resolve(self.url))
+            try:
+                manifest = self._resolve(self.url)
+            except SourceError:
+                # A transient yt-dlp failure must not end a live session; it counts like an empty connection.
+                failures += 1
+                if failures >= self._max_failures:
+                    raise
+                self._sleep(2.0)
+                continue
+            proc = self._spawn(manifest)
             got_any = False
             try:
                 for frame in read_frames(proc.stdout):
