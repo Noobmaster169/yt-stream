@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { Session, type SessionStatus } from "../contracts";
 import type { Queryable } from "../db";
+import { TerminalError } from "../lib/errors";
 import { videoIdFromUrl } from "../lib/youtube-id";
 
 interface Row {
@@ -17,6 +18,11 @@ interface Row {
 }
 
 const COLUMNS = "id, source_url, source_file, status, started_at, stopped_at, config, models, created_at";
+
+function toFoundSession(id: string, row: Row | undefined): Session {
+  if (!row) throw new TerminalError(`session ${id} not found`);
+  return toSession(row);
+}
 
 function toSession(row: Row): Session {
   return Session.parse({
@@ -59,14 +65,15 @@ export async function markStarted(db: Queryable, id: string, input: { startedAt:
     `update sessions set status = 'live', started_at = $2, models = $3 where id = $1 returning ${COLUMNS}`,
     [id, input.startedAt, JSON.stringify(input.models)],
   );
-  return toSession(rows[0]!);
+  return toFoundSession(id, rows[0]);
 }
 
 export async function setStatus(db: Queryable, id: string, status: SessionStatus): Promise<Session> {
   const { rows } = await db.query<Row>(
-    `update sessions set status = $2, stopped_at = case when $2 = 'stopped' then now() else stopped_at end
+    // stopped_at is audited: a repeated stop must not move the original stop time.
+    `update sessions set status = $2, stopped_at = case when $2 = 'stopped' then coalesce(stopped_at, now()) else stopped_at end
      where id = $1 returning ${COLUMNS}`,
     [id, status],
   );
-  return toSession(rows[0]!);
+  return toFoundSession(id, rows[0]);
 }

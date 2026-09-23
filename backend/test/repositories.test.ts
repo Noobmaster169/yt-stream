@@ -38,6 +38,16 @@ test("markStarted and setStatus move the session through its life", async () => 
     const stopped = await sessions.setStatus(tx, created.id, "stopped");
     expect(stopped.status).toBe("stopped");
     expect(stopped.stopped_at).not.toBeNull();
+    const again = await sessions.setStatus(tx, created.id, "stopped");
+    expect(again.stopped_at).toBe(stopped.stopped_at);
+  });
+});
+
+test("markStarted and setStatus reject an unknown id", async () => {
+  await inRollback(async (tx) => {
+    const nil = "00000000-0000-0000-0000-000000000000";
+    await expect(sessions.markStarted(tx, nil, { startedAt: "2026-09-23T10:00:00.000Z", models: {} })).rejects.toThrow(/not found/);
+    await expect(sessions.setStatus(tx, nil, "stopped")).rejects.toThrow(/not found/);
   });
 });
 
