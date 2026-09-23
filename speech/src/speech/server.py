@@ -1,0 +1,104 @@
+"""The one door: a WebSocket per session, a health probe, nothing else."""
+
+import asyncio
+import os
+import threading
+from pathlib import Path
+from typing import Callable
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+
+from speech.asr import Transcriber, WhisperTranscriber
+from speech.events import SessionEnded, StartMessage
+from speech.recorder import Recorder
+from speech.session import run_session
+from speech.source import FileSource, HlsSource, Source
+
+
+def build_source(start: StartMessage) -> Source:
+    if start.url is not None:
+        return HlsSource(start.url)
+    assert start.file is not None
+    return FileSource(start.file, speed=start.speed)
+
+
+def create_app(transcriber_factory: Callable[[], Transcriber], data_root: Path) -> FastAPI:
+    app = FastAPI()
+    state: dict[str, Transcriber | None] = {"transcriber": None}
+    lock = threading.Lock()
+
+    def transcriber() -> Transcriber:
+        # One model for the process: loading large-v3 takes seconds and gigabytes.
+        with lock:
+            if state["transcriber"] is None:
+                state["transcriber"] = transcriber_factory()
+            return state["transcriber"]
+
+    @app.get("/healthz")
+    def healthz() -> dict:
+        return {"status": "ok", "model_loaded": state["transcriber"] is not None}
+
+    @app.websocket("/sessions")
+    async def sessions(ws: WebSocket) -> None:
+        await ws.accept()
+        try:
+            start = StartMessage.model_validate_json(await ws.receive_text())
+        except ValidationError as error:
+            await ws.send_text(SessionEnded(reason="error", message=str(error.errors()[0]["msg"])).model_dump_json())
+            await ws.close()
+            return
+
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+        stop = threading.Event()
+        source = build_source(start)
+        recorder = Recorder(data_root, start.session_id)
+
+        def work() -> None:
+            try:
+                for event in run_session(start, source, transcriber(), recorder=recorder, stop=stop):
+                    loop.call_soon_threadsafe(queue.put_nowait, event)
+            except Exception as error:  # a model that fails to load is reported, never silent
+                loop.call_soon_threadsafe(queue.put_nowait, SessionEnded(reason="error", message=str(error)))
+            finally:
+                recorder.close()
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
+        threading.Thread(target=work, daemon=True, name=f"session-{start.session_id}").start()
+
+        async def watch_close() -> None:
+            try:
+                while True:
+                    await ws.receive_text()
+            except WebSocketDisconnect:
+                stop.set()
+                source.stop()
+
+        watcher = asyncio.create_task(watch_close())
+        try:
+            while (event := await queue.get()) is not None:
+                await ws.send_text(event.model_dump_json())
+        except WebSocketDisconnect:
+            stop.set()
+            source.stop()
+        finally:
+            watcher.cancel()
+            try:
+                await ws.close()
+            except RuntimeError:
+                pass
+
+    return app
+
+
+def main() -> None:
+    import uvicorn
+
+    model = os.environ.get("SPEECH_MODEL", "large-v3")
+    app = create_app(lambda: WhisperTranscriber(model=model), data_root=Path(os.environ.get("SPEECH_DATA", "data")))
+    uvicorn.run(app, host=os.environ.get("SPEECH_HOST", "127.0.0.1"), port=int(os.environ.get("SPEECH_PORT", "8100")))
+
+
+if __name__ == "__main__":
+    main()
