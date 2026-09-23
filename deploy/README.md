@@ -47,8 +47,17 @@ Reach speech from a dev machine (it binds to the docker bridge, not loopback):
 
 ## First-time setup (done once, 2026-09-23)
 
-1. Clone over HTTPS on 443 (the repo is public, the firewall blocks 22):
-   `git clone https://github.com/Noobmaster169/yt-stream.git ~/projects/yt-stream`
+1. The box has its own read-only deploy key, `~/.ssh/yt-stream-deploy`, added to the
+   repo under Deploy keys, with an SSH alias over 443 because the firewall blocks 22:
+   ```
+   Host github.com-yt-stream
+       Hostname ssh.github.com
+       Port 443
+       User git
+       IdentityFile ~/.ssh/yt-stream-deploy
+       IdentitiesOnly yes
+   ```
+   `git clone git@github.com-yt-stream:Noobmaster169/yt-stream.git ~/projects/yt-stream`
 2. `mkdir ~/yt-stream`, copy `deploy/.env.example` to `~/yt-stream/.env` and fill both
    secrets with `openssl rand -hex 32`. `API_SHARED_SECRET` is also what the frontend sends.
 3. ngrok: `ngrok config add-authtoken <token> --config ~/yt-stream/ngrok.yml`, then add
