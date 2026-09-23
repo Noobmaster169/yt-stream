@@ -16,7 +16,8 @@ class SessionConfig(BaseModel):
 class StartMessage(BaseModel):
     """The backend's first and only message: what to ingest and how."""
 
-    session_id: str
+    # The id becomes a directory under the data root, so it must not be able to name a path.
+    session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     url: str | None = None
     file: str | None = None
     speed: float = 1.0

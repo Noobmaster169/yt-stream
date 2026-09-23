@@ -35,3 +35,10 @@ def test_parse_event_round_trips_every_type():
 def test_parse_event_rejects_unknown_type():
     with pytest.raises(ValidationError):
         parse_event('{"type": "nope"}')
+
+
+def test_start_message_rejects_an_unsafe_session_id():
+    for unsafe in ["../x", "/etc/x"]:
+        with pytest.raises(ValidationError):
+            StartMessage(session_id=unsafe, url="u")
+    StartMessage(session_id="3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c", url="u")

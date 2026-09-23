@@ -23,6 +23,16 @@ def build_source(start: StartMessage) -> Source:
     return FileSource(start.file, speed=start.speed)
 
 
+def describe(error: dict) -> str:
+    where = ".".join(str(part) for part in error["loc"])
+    return f"{where}: {error['msg']}" if where else str(error["msg"])
+
+
+async def refuse(ws: WebSocket, message: str) -> None:
+    await ws.send_text(SessionEnded(reason="error", message=message).model_dump_json())
+    await ws.close()
+
+
 def create_app(transcriber_factory: Callable[[], Transcriber], data_root: Path) -> FastAPI:
     app = FastAPI()
     state: dict[str, Transcriber | None] = {"transcriber": None}
@@ -45,15 +55,18 @@ def create_app(transcriber_factory: Callable[[], Transcriber], data_root: Path) 
         try:
             start = StartMessage.model_validate_json(await ws.receive_text())
         except ValidationError as error:
-            await ws.send_text(SessionEnded(reason="error", message=str(error.errors()[0]["msg"])).model_dump_json())
-            await ws.close()
+            await refuse(ws, describe(error.errors()[0]))
+            return
+        try:
+            source = build_source(start)
+            recorder = Recorder(data_root, start.session_id)
+        except Exception as error:  # an unwritable data root must still answer with an event
+            await refuse(ws, str(error))
             return
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
         stop = threading.Event()
-        source = build_source(start)
-        recorder = Recorder(data_root, start.session_id)
 
         def work() -> None:
             try:
@@ -79,14 +92,16 @@ def create_app(transcriber_factory: Callable[[], Transcriber], data_root: Path) 
         try:
             while (event := await queue.get()) is not None:
                 await ws.send_text(event.model_dump_json())
-        except WebSocketDisconnect:
+        finally:
+            # Whatever ended the loop (disconnect, shutdown, a failed send), nobody is listening any more.
             stop.set()
             source.stop()
-        finally:
             watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
             try:
                 await ws.close()
             except RuntimeError:
+                # The client may have closed first, and Starlette raises on a second close.
                 pass
 
     return app

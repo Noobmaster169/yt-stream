@@ -1,4 +1,5 @@
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -42,3 +43,22 @@ def test_websocket_rejects_a_bad_start_message(tmp_path: Path):
         ws.send_json({"session_id": "t2"})
         event = parse_event(ws.receive_text())
     assert event.type == "session.ended" and event.reason == "error" and "url or file" in event.message
+
+
+@needs_ffmpeg
+def test_client_disconnect_stops_the_session(tmp_path: Path):
+    app = create_app(lambda: FakeTranscriber([]), data_root=tmp_path)
+    events_file = tmp_path / "t3" / "events.jsonl"
+    with TestClient(app) as client:
+        with client.websocket_connect("/sessions") as ws:
+            ws.send_json({"session_id": "t3", "file": FIXTURE, "speed": 0.25})
+            assert parse_event(ws.receive_text()).type == "session.started"
+        last = None
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            lines = events_file.read_text().splitlines() if events_file.exists() else []
+            last = parse_event(lines[-1]) if lines else None
+            if last is not None and last.type == "session.ended":
+                break
+            time.sleep(0.1)
+    assert last is not None and last.type == "session.ended" and last.reason == "stopped"
