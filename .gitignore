@@ -9,3 +9,9 @@ __pycache__/
 data/
 *.tsbuildinfo
 .superpowers/
+speech/data/
+speech/.venv/
+speech/*.egg-info/
+speech/.pytest_cache/
+backend/.env
+frontend/.env.local

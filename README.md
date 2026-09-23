@@ -1,0 +1,31 @@
+# yt-stream
+
+A live YouTube stream ingestor: the video beside a transcript, speakers and claims,
+every one of them auditable. Design: `docs/superpowers/specs/2026-09-23-live-stream-ingestor-design.md`.
+
+Three packages, run from inside each. Never run commands at the root.
+
+| Package | What | Port |
+| --- | --- | --- |
+| `speech/` | Python. Audio in, transcript events out. Needs the GPU box. | 8100 |
+| `backend/` | TypeScript. Sessions, storage, SSE. | 8092 |
+| `frontend/` | Next.js. The dashboard. | 3000 |
+
+## Development
+
+```bash
+# speech, on the Monash box (../vps/monash.sh), inside the diarize conda env
+cd ~/yt-stream/speech && pip install -e ".[dev]" && python -m speech.server
+# on your machine, a tunnel so the backend reaches it as localhost:8100
+../vps/monash.sh -N -L 8100:127.0.0.1:8100
+
+# backend
+cd backend && docker compose -f compose.local.yaml up -d && pnpm install && pnpm db:migrate && pnpm dev
+
+# frontend
+cd frontend && pnpm install && pnpm dev
+```
+
+Tests: `pytest` in `speech/`, `pnpm test` in `backend/` (needs the compose Postgres), `pnpm test` in `frontend/`.
+
+Progress and the current phase: `docs/PROGRESS.md`.
