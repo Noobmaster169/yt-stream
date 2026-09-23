@@ -15,6 +15,33 @@ pytest -q                                    # no GPU needed
 ../vps/monash.sh -N -L 8100:127.0.0.1:8100
 ```
 
+## Start and stop from your machine
+
+Run these from the repo root. On the box, `source ~/miniforge3/bin/activate diarize` is what
+works in a non-interactive shell; `conda activate` needs the shell hook that only an
+interactive login sets up.
+
+Sync the package, then run `pip install -e ".[dev]"` inside the env on the box:
+
+```bash
+tar cz --exclude=.venv --exclude=data --exclude='*.egg-info' --exclude=.pytest_cache --exclude=__pycache__ speech | ../vps/monash.sh 'mkdir -p ~/yt-stream && tar xz -C ~/yt-stream'
+```
+
+```bash
+# stop (the [p] keeps the pattern from matching this shell)
+../vps/monash.sh 'pkill -f "[p]ython -m speech.server"'
+# start (the ssh channel may stay open; timeout cuts it, the server survives)
+timeout 10 ../vps/monash.sh 'cd ~/yt-stream/speech && nohup bash -c "source ~/miniforge3/bin/activate diarize && exec python -m speech.server" > server.log 2>&1 < /dev/null & disown; exit 0'
+# verify, in a second call
+../vps/monash.sh 'pgrep -af "[p]ython -m speech.server"; curl -s 127.0.0.1:8100/healthz; echo'
+```
+
+- Stop: a plain `pkill -f "speech.server"` also matches the `bash -c` wrapper ssh runs it in,
+  so it kills its own shell; the `[p]` bracket matches the server but not the literal pattern text.
+- Start: a backgrounded process keeps the ssh channel open through its inherited descriptors,
+  so the output is redirected, stdin closed, the job disowned, and `timeout` cuts any wait that remains.
+- Verify: run it as a separate call because the start call may be cut before the server binds.
+
 The server imports torch before faster-whisper so ctranslate2 can find the pip-installed cuBLAS;
 the `diarize` env has torch, and an env without it needs `LD_LIBRARY_PATH` pointing at
 `site-packages/nvidia/cublas/lib` and `site-packages/nvidia/cudnn/lib`.
