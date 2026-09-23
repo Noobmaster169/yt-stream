@@ -77,3 +77,11 @@ export async function setStatus(db: Queryable, id: string, status: SessionStatus
   );
   return toFoundSession(id, rows[0]);
 }
+
+/** Rows a previous process left mid-flight. Nothing serves them any more, so they are degraded, not live. */
+export async function markOrphansDegraded(db: Queryable): Promise<Session[]> {
+  const { rows } = await db.query<Row>(
+    `update sessions set status = 'degraded' where status in ('starting', 'live') returning ${COLUMNS}`,
+  );
+  return rows.map(toSession);
+}
