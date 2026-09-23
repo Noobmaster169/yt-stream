@@ -1,0 +1,75 @@
+# The box
+
+`student@118.139.133.14`, reached from the dev machine with `../vps/monash.sh '<command>'`.
+Its firewall blocks every inbound connection, so the api is published through an
+outbound ngrok tunnel and deploys are pulled by cron rather than pushed. This is the
+third stack on the box, next to yt-engine and retina; nothing here collides with them.
+
+| Piece | How | Listens on |
+| --- | --- | --- |
+| Postgres 17 | compose service, private network | nothing published |
+| api | compose service, built on the box from the clone | `127.0.0.1:8092`, and the tunnel |
+| speech | host process, diarize conda env, GPU (`run-speech.sh`) | `172.17.0.1:8100`, the docker bridge only |
+| ngrok | `run-ngrok.sh`, its own account and config | outbound only |
+
+Directories: `~/projects/yt-stream` is the git clone (code); `~/yt-stream` is the
+running stack (compose, `.env`, `ngrok.yml`, runner scripts, `data/`, logs).
+
+Public URL of the api: `https://antiques-hazelnut-footman.ngrok-free.dev`.
+`GET /health` needs no key; everything else needs `Authorization: Bearer <API_SHARED_SECRET>`.
+
+## Day to day
+
+```bash
+../vps/monash.sh 'cd ~/yt-stream && docker compose ps'          # containers
+../vps/monash.sh 'tail -5 ~/yt-stream/deploy.log'                # what auto-deploy did
+../vps/monash.sh 'tail -5 ~/yt-stream/speech.log'                # the speech service
+../vps/monash.sh 'curl -s 127.0.0.1:8092/health'                 # the api, from the box
+curl -s https://antiques-hazelnut-footman.ngrok-free.dev/health  # the api, from anywhere
+```
+
+A push to `main` reaches the box within three minutes: `auto-deploy.sh` fetches, and
+when the commit changed it rebuilds the api image when `backend/` changed and restarts
+speech when `speech/` changed. It never writes `.env` and never touches Postgres data.
+
+Restart speech by hand (the `[p]` keeps the pattern from matching your own shell; the
+runner script starts it again within five seconds):
+
+```bash
+../vps/monash.sh 'pkill -f "[p]ython -m speech.server"'
+```
+
+Reach speech from a dev machine (it binds to the docker bridge, not loopback):
+
+```bash
+../vps/monash.sh -N -L 8100:172.17.0.1:8100
+```
+
+## First-time setup (done once, 2026-09-23)
+
+1. Clone over HTTPS on 443 (the repo is public, the firewall blocks 22):
+   `git clone https://github.com/Noobmaster169/yt-stream.git ~/projects/yt-stream`
+2. `mkdir ~/yt-stream`, copy `deploy/.env.example` to `~/yt-stream/.env` and fill both
+   secrets with `openssl rand -hex 32`. `API_SHARED_SECRET` is also what the frontend sends.
+3. ngrok: `ngrok config add-authtoken <token> --config ~/yt-stream/ngrok.yml`, then add
+   `web_addr: 127.0.0.1:4042` under `agent:` in that file (4040 and 4041 belong to the
+   other two tunnels). The static domain is whatever `ngrok http` prints for this account.
+4. Copy `deploy/compose.yaml` and the three scripts into `~/yt-stream/`, `chmod +x` the
+   scripts, then `cd ~/yt-stream && docker compose build api && docker compose up -d`.
+   The api's CMD runs the migrations before it listens.
+5. Start the two host runners detached, and add them plus the cron line:
+   ```
+   @reboot setsid nohup /home/student/yt-stream/run-speech.sh >/dev/null 2>&1 </dev/null &
+   @reboot setsid nohup /home/student/yt-stream/run-ngrok.sh >/dev/null 2>&1 </dev/null &
+   */3 * * * * /home/student/yt-stream/auto-deploy.sh
+   ```
+6. Smoke: `/health` on the box and through the domain, then one session through the
+   domain (`POST /sessions` with the bearer) until a `segment` frame arrives on `/events`.
+
+## The frontend
+
+Vercel, root directory `frontend`, framework Next.js. Environment variables:
+`BACKEND_URL=https://antiques-hazelnut-footman.ngrok-free.dev` and `API_SHARED_SECRET`
+equal to the box's. Nothing is `NEXT_PUBLIC_`. The events proxy route sets
+`maxDuration = 300`, the platform's ceiling; the browser reconnects with `Last-Event-ID`
+when a stream is cut there, and the backend replays from its ring or sends a snapshot.

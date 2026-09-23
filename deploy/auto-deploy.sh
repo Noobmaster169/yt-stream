@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Pull-based deploy. GitHub cannot reach the box, so cron runs this every three minutes:
+# it fetches origin/main and, only when the commit changed, copies the stack files,
+# rebuilds the api image when backend/ changed, and restarts speech when speech/ changed.
+# It never writes ~/yt-stream/.env and never touches Postgres data.
+#
+# Install: crontab -e -> */3 * * * * /home/student/yt-stream/auto-deploy.sh
+set -euo pipefail
+CLONE="${CLONE:-$HOME/projects/yt-stream}"
+STACK="${STACK:-$HOME/yt-stream}"
+LOG="$STACK/deploy.log"
+
+exec 9>"$STACK/.deploy.lock"
+flock -n 9 || exit 0
+
+cd "$CLONE"
+git fetch -q origin main
+before=$(git rev-parse HEAD)
+after=$(git rev-parse origin/main)
+if [ "$before" = "$after" ]; then exit 0; fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "[$(date -Is)] clone is dirty, refusing to deploy" >> "$LOG"
+  exit 1
+fi
+git merge -q --ff-only origin/main
+echo "[$(date -Is)] deploying $before -> $after" >> "$LOG"
+
+cp deploy/compose.yaml "$STACK/compose.yaml"
+for f in run-ngrok.sh run-speech.sh auto-deploy.sh; do
+  cp "deploy/$f" "$STACK/$f"
+  chmod +x "$STACK/$f"
+done
+
+if ! git diff --quiet "$before" "$after" -- backend deploy/compose.yaml; then
+  (cd "$STACK" && docker compose build api && docker compose up -d) >> "$LOG" 2>&1
+  echo "[$(date -Is)] api rebuilt and restarted" >> "$LOG"
+fi
+
+if ! git diff --quiet "$before" "$after" -- speech; then
+  (cd speech && source "$HOME/miniforge3/bin/activate" diarize && pip install -e . -q) >> "$LOG" 2>&1
+  # run-speech.sh restarts it on the new code. The [p] keeps the pattern from matching this shell.
+  pkill -f "[p]ython -m speech.server" || true
+  echo "[$(date -Is)] speech restarted" >> "$LOG"
+fi
