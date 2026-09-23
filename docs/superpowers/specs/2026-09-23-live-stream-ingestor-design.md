@@ -90,6 +90,7 @@ Every message is JSON, validated by pydantic on the way out and zod on the way i
 | `speaker.new` | `speaker_id, first_seen_t` | when the registry creates one |
 | `speaker.merged` | `from, into` | when the registry merges two |
 | `health` | `t, lag_s, gpu_ms_asr, gpu_ms_diar, buffer_s` | every few seconds |
+| `session.ended` | `reason (stopped, source_ended, error), message` | last message before speech closes the socket |
 
 Turns inside a window's overlap with the previous window replace the previous
 window's turns for that region. The backend keeps the latest verdict for any instant
@@ -106,8 +107,9 @@ and keeps the superseded rows.
 
 ## 4. Speech service
 
-Python 3.12, `uv`, faster-whisper 1.2, pyannote.audio 4.0, torch with CUDA. The
-versions already proven in the batch pipeline at `~/diarize-dev` on the box.
+Python 3.11 or later, faster-whisper 1.2, pyannote.audio 4.0, torch 2.8 with CUDA 12.8:
+the `diarize` conda env already on the box, proven by the batch pipeline at
+`~/diarize-dev`. Phase 1 runs in that env directly; the container comes in phase 5.
 
 **Interface.** WebSocket `/sessions`: the first message from the backend is
 `{ session_id, url | file, speed, config }`; after that only speech sends.
@@ -301,7 +303,7 @@ Every API response is parsed with zod in `lib/api/`; no business logic in the UI
 
 ```
 yt-stream/
-  speech/      Python 3.12, uv, Dockerfile on a CUDA base
+  speech/      Python 3.11+, pyproject, Dockerfile on a CUDA base (phase 5)
   backend/     TS, Express, pg, vitest; compose.local.yaml for postgres + llm-proxy
   proxy/       copied from retina, proxy.yaml trimmed to sonnet, haiku, test
   frontend/    Next.js 16
