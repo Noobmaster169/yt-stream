@@ -1,0 +1,98 @@
+import type { Server } from "node:http";
+
+import request from "supertest";
+import { afterAll, beforeAll, expect, test } from "vitest";
+
+import type { SpeechEvent } from "../src/contracts";
+import { createApp } from "../src/app";
+import { closePool, getPool } from "../src/db";
+import { fakeSpeech } from "../src/ingest/__fakes__/fake-speech";
+import { createSessionRunner } from "../src/ingest/session-runner";
+import { createHub } from "../src/realtime/hub";
+import { readSse } from "./sse";
+
+const URL = "https://www.youtube.com/watch?v=QB5BNdBFujE";
+const auth = { authorization: "Bearer test-key" };
+
+const started: SpeechEvent = {
+  type: "session.started",
+  session_id: "x",
+  started_at: "2026-09-23T10:00:00.000Z",
+  source: { url: URL },
+  models: { asr: "large-v3" },
+  config: {},
+};
+const segmentAt = (t0: number): SpeechEvent => ({ type: "asr.segment", t0, t1: t0 + 1, text: `at ${t0}`, words: [{ w: "at", t0, t1: t0 + 1, p: 1 }] });
+
+const hub = createHub(3);
+const speech = fakeSpeech([started, segmentAt(0), segmentAt(5), segmentAt(10), segmentAt(15)], { closeAfter: false });
+const runner = createSessionRunner({ db: getPool(), hub, connect: speech.connector });
+const app = createApp({ db: getPool(), hub, runner });
+let server: Server;
+
+beforeAll(async () => {
+  server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+});
+afterAll(async () => {
+  server.close();
+  await closePool();
+});
+
+test("GET /health needs no key", async () => {
+  const res = await request(app).get("/health");
+  expect(res.status).toBe(200);
+  expect(res.body).toMatchObject({ status: "ok", live: [] });
+});
+
+test("every other route needs the key", async () => {
+  expect((await request(app).get("/sessions")).status).toBe(401);
+  expect((await request(app).get("/sessions").set("authorization", "Bearer wrong")).status).toBe(401);
+});
+
+test("POST /sessions rejects a body with neither url nor file, and a non-YouTube url", async () => {
+  const empty = await request(app).post("/sessions").set(auth).send({});
+  expect(empty.status).toBe(400);
+  expect(empty.body.error).toMatch(/url or file/);
+  const vimeo = await request(app).post("/sessions").set(auth).send({ url: "https://vimeo.com/1" });
+  expect(vimeo.status).toBe(400);
+  expect(vimeo.body.error).toMatch(/YouTube/);
+});
+
+test("GET /sessions/:id answers 404 for an unknown id", async () => {
+  const res = await request(app).get("/sessions/00000000-0000-0000-0000-000000000000").set(auth);
+  expect(res.status).toBe(404);
+});
+
+test("a session lives: create, snapshot, transcript, events with stale Last-Event-ID, stop", async () => {
+  const created = await request(app).post("/sessions").set(auth).send({ url: URL });
+  expect(created.status).toBe(201);
+  const id: string = created.body.id;
+  expect(created.body.video_id).toBe("QB5BNdBFujE");
+  await speech.done;
+
+  const snapshot = await request(app).get(`/sessions/${id}`).set(auth);
+  expect(snapshot.status).toBe(200);
+  expect(snapshot.body.session.status).toBe("live");
+  expect(snapshot.body.segments.map((s: { t0: number }) => s.t0)).toEqual([0, 5, 10, 15]);
+  expect(snapshot.body.seq).toBe(5);
+
+  const transcript = await request(app).get(`/sessions/${id}/transcript?from=4&to=11`).set(auth);
+  expect(transcript.body.map((s: { t0: number }) => s.t0)).toEqual([5, 10]);
+
+  // The ring holds 3; seq 1 has fallen out, so the client gets a snapshot first.
+  const stale = await readSse(server, `/sessions/${id}/events`, 1, { "last-event-id": "1" });
+  expect(stale[0]?.type).toBe("snapshot");
+
+  // seq 3 is still held: only 4 and 5 come back, no snapshot.
+  const fresh = await readSse(server, `/sessions/${id}/events`, 2, { "last-event-id": "3" });
+  expect(fresh.map((e) => e.seq)).toEqual([4, 5]);
+
+  const listed = await request(app).get("/sessions").set(auth);
+  expect(listed.body.map((s: { id: string }) => s.id)).toContain(id);
+
+  const stopped = await request(app).post(`/sessions/${id}/stop`).set(auth);
+  expect(stopped.body.status).toBe("stopped");
+  expect((await request(app).get("/health")).body.live).toEqual([]);
+});
