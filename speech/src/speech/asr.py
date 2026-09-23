@@ -17,6 +17,13 @@ class WhisperTranscriber:
     """faster-whisper on CUDA. Imported lazily so tests never load torch."""
 
     def __init__(self, model: str = "large-v3", language: str = "en", device: str = "cuda", compute_type: str = "float16") -> None:
+        # ctranslate2 loads cuBLAS lazily at the first computation and cannot find the
+        # pip-installed nvidia libraries on its own; importing torch first puts them in
+        # the process. Without torch, set LD_LIBRARY_PATH to nvidia/cublas/lib instead.
+        try:
+            import torch  # noqa: F401
+        except ImportError:
+            pass
         from faster_whisper import WhisperModel
 
         self.name = model

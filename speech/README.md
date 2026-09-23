@@ -15,6 +15,10 @@ pytest -q                                    # no GPU needed
 ../vps/monash.sh -N -L 8100:127.0.0.1:8100
 ```
 
+The server imports torch before faster-whisper so ctranslate2 can find the pip-installed cuBLAS;
+the `diarize` env has torch, and an env without it needs `LD_LIBRARY_PATH` pointing at
+`site-packages/nvidia/cublas/lib` and `site-packages/nvidia/cudnn/lib`.
+
 Env: `SPEECH_HOST`, `SPEECH_PORT`, `SPEECH_DATA`, `SPEECH_MODEL` (default `large-v3`;
 `small` is handy for a quick check). Every session leaves `data/<session_id>/audio.raw`
 (16 kHz mono s16le) and `events.jsonl`. Replay one later with `{"file": ".../audio.raw"}`
