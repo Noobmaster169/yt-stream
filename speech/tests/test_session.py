@@ -1,0 +1,104 @@
+import json
+import threading
+from pathlib import Path
+
+import numpy as np
+
+from speech.asr import FakeTranscriber
+from speech.events import AsrSegment, Health, SessionEnded, SessionStarted, StartMessage, Word
+from speech.recorder import Recorder
+from speech.session import run_session
+from speech.source import FRAME_BYTES
+
+LOUD = (np.full(8000, 0.3, dtype=np.float32) * 32767).astype(np.int16).tobytes()
+QUIET = b"\x00" * FRAME_BYTES
+
+
+class ListSource:
+    def __init__(self, frames: list[bytes]) -> None:
+        self._frames = frames
+        self.stopped = False
+
+    def frames(self):
+        yield from self._frames
+
+    def stop(self):
+        self.stopped = True
+
+    def describe(self):
+        return {"file": "list"}
+
+
+def ticking(step: float):
+    clock = {"now": 1000.0}
+
+    def now() -> float:
+        clock["now"] += step
+        return clock["now"]
+
+    return now
+
+
+def test_session_emits_started_segments_health_and_ended():
+    frames = [LOUD] * 10 + [QUIET] + [LOUD] * 10 + [QUIET]  # two 5.5 s chunks
+    transcriber = FakeTranscriber([[Word(w="one", t0=0.0, t1=0.5, p=1.0)], [Word(w="two", t0=0.0, t1=0.5, p=1.0)]])
+    start = StartMessage(session_id="s1", file="x.wav")
+    events = list(run_session(start, ListSource(frames), transcriber, now=ticking(0.0)))
+    assert isinstance(events[0], SessionStarted)
+    assert events[0].session_id == "s1" and events[0].models == {"asr": "fake"} and events[0].source == {"file": "list"}
+    segments = [e for e in events if isinstance(e, AsrSegment)]
+    assert [s.text for s in segments] == ["one", "two"]
+    assert [s.t0 for s in segments] == [0.0, 5.5]
+    healths = [e for e in events if isinstance(e, Health)]
+    assert len(healths) == 2 and healths[-1].t == 11.0
+    assert events[-1] == SessionEnded(reason="source_ended")
+
+
+def test_flush_transcribes_the_tail_on_source_end():
+    transcriber = FakeTranscriber([[Word(w="tail", t0=0.0, t1=0.2, p=1.0)]])
+    start = StartMessage(session_id="s1", file="x.wav")
+    events = list(run_session(start, ListSource([LOUD] * 3), transcriber, now=ticking(0.0)))
+    assert [e.text for e in events if isinstance(e, AsrSegment)] == ["tail"]
+
+
+def test_stop_event_ends_the_session_as_stopped():
+    stop = threading.Event()
+    stop.set()
+    start = StartMessage(session_id="s1", file="x.wav")
+    source = ListSource([LOUD] * 20)
+    events = list(run_session(start, source, FakeTranscriber([]), stop=stop, now=ticking(0.0)))
+    assert events[-1] == SessionEnded(reason="stopped")
+    assert source.stopped
+
+
+def test_source_error_ends_the_session_as_error():
+    class Broken(ListSource):
+        def frames(self):
+            raise RuntimeError("manifest gone")
+
+    start = StartMessage(session_id="s1", file="x.wav")
+    events = list(run_session(start, Broken([]), FakeTranscriber([]), now=ticking(0.0)))
+    assert events[-1] == SessionEnded(reason="error", message="manifest gone")
+
+
+def test_lag_is_wall_elapsed_minus_stream_time():
+    frames = [LOUD] * 10 + [QUIET]
+    transcriber = FakeTranscriber([[Word(w="x", t0=0.0, t1=0.5, p=1.0)]])
+    start = StartMessage(session_id="s1", file="x.wav")
+    # now() advances 1 s per call: started, before asr, after asr, health => elapsed 3 s at the health event
+    events = list(run_session(start, ListSource(frames), transcriber, now=ticking(1.0)))
+    health = next(e for e in events if isinstance(e, Health))
+    assert health.gpu_ms_asr == 1000.0
+    assert health.lag_s == 3.0 - 5.5
+
+
+def test_recorder_writes_audio_and_events(tmp_path: Path):
+    frames = [LOUD] * 10 + [QUIET]
+    transcriber = FakeTranscriber([[Word(w="x", t0=0.0, t1=0.5, p=1.0)]])
+    start = StartMessage(session_id="rec1", file="x.wav")
+    recorder = Recorder(tmp_path, "rec1")
+    list(run_session(start, ListSource(frames), transcriber, recorder=recorder, now=ticking(0.0)))
+    recorder.close()
+    assert (tmp_path / "rec1" / "audio.raw").stat().st_size == FRAME_BYTES * 11
+    lines = (tmp_path / "rec1" / "events.jsonl").read_text().splitlines()
+    assert [json.loads(line)["type"] for line in lines] == ["session.started", "asr.segment", "health", "session.ended"]

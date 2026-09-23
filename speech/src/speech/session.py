@@ -1,0 +1,70 @@
+"""The loop: frames in, chunks cut, chunks transcribed, events out. Pure apart from the injected clock."""
+
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Callable, Iterator
+
+import numpy as np
+
+from speech.asr import Transcriber, to_segment
+from speech.chunker import Chunk, Chunker
+from speech.clock import StreamClock
+from speech.events import Event, Health, SessionEnded, SessionStarted, StartMessage
+from speech.recorder import Recorder
+from speech.source import Source
+
+
+def run_session(
+    start: StartMessage,
+    source: Source,
+    transcriber: Transcriber,
+    recorder: Recorder | None = None,
+    now: Callable[[], float] = time.time,
+    stop: threading.Event | None = None,
+) -> Iterator[Event]:
+    clock = StreamClock()
+    chunker = Chunker(start.config.chunk_min_s, start.config.chunk_max_s, start.config.silence_s)
+    started_wall = now()
+
+    def record(event: Event) -> Event:
+        if recorder:
+            recorder.write_event(event)
+        return event
+
+    def transcribe(chunk: Chunk) -> Iterator[Event]:
+        before = now()
+        words = transcriber.transcribe(chunk.audio)
+        asr_ms = (now() - before) * 1000.0
+        segment = to_segment(words, chunk.t0)
+        if segment:
+            yield record(segment)
+        yield record(Health(t=clock.t, lag_s=round((now() - started_wall) - chunk.t1, 3), gpu_ms_asr=round(asr_ms, 1), buffer_s=chunker.buffered_s))
+
+    yield record(SessionStarted(
+        session_id=start.session_id,
+        started_at=datetime.now(timezone.utc).isoformat(),
+        source=source.describe(),
+        models={"asr": transcriber.name},
+        config=start.config,
+    ))
+    stopped = False
+    try:
+        for raw in source.frames():
+            if stop is not None and stop.is_set():
+                stopped = True
+                source.stop()
+                break
+            if recorder:
+                recorder.write_audio(raw)
+            frame = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            t0, _ = clock.advance(len(frame))
+            chunk = chunker.push(frame, t0)
+            if chunk:
+                yield from transcribe(chunk)
+        tail = chunker.flush()
+        if tail:
+            yield from transcribe(tail)
+        yield record(SessionEnded(reason="stopped" if stopped else "source_ended"))
+    except Exception as error:
+        yield record(SessionEnded(reason="error", message=str(error)))
