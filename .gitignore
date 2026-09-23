@@ -11,7 +11,7 @@ data/
 .superpowers/
 speech/data/
 speech/.venv/
-speech/*.egg-info/
+*.egg-info/
 speech/.pytest_cache/
 backend/.env
 frontend/.env.local
