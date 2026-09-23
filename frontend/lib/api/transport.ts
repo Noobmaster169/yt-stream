@@ -1,3 +1,6 @@
+// Holds the bearer secret path, so a client component importing this must fail the build.
+import "server-only";
+
 import type { z } from "zod";
 
 /**
