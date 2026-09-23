@@ -105,3 +105,21 @@ test("start of an unknown session is a terminal error", async () => {
     await expect(runner.start("00000000-0000-0000-0000-000000000000")).rejects.toThrow(/not found/);
   });
 });
+
+test("numbering resumes after the last stored event", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([started], { closeAfter: false });
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await events.append(tx, created.id, 1, "health", { t: 1 });
+    await events.append(tx, created.id, 2, "health", { t: 2 });
+
+    await runner.start(created.id);
+    await speech.done;
+
+    const stored = await events.list(tx, created.id);
+    expect(stored.map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect(stored[2]?.type).toBe("session.started");
+  });
+});

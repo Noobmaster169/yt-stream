@@ -23,3 +23,8 @@ export async function list(db: Queryable, sessionId: string): Promise<StoredEven
   );
   return rows.map((row) => ({ ...row, received_at: row.received_at.toISOString() }));
 }
+
+export async function maxSeq(db: Queryable, sessionId: string): Promise<number> {
+  const { rows } = await db.query<{ max: number }>("select coalesce(max(seq), 0) as max from events where session_id = $1", [sessionId]);
+  return Number(rows[0]?.max ?? 0);
+}

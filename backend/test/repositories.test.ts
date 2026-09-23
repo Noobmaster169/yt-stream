@@ -73,3 +73,13 @@ test("events append in order and refuse a repeated seq", async () => {
     await expect(events.append(tx, session.id, 2, "health", { t: 3 })).rejects.toThrow(/duplicate key/);
   });
 });
+
+test("maxSeq is 0 for a fresh session and the highest stored seq after appends", async () => {
+  await inRollback(async (tx) => {
+    const session = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    expect(await events.maxSeq(tx, session.id)).toBe(0);
+    await events.append(tx, session.id, 1, "health", { t: 1 });
+    await events.append(tx, session.id, 2, "health", { t: 2 });
+    expect(await events.maxSeq(tx, session.id)).toBe(2);
+  });
+});

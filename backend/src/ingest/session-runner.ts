@@ -73,6 +73,8 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         speed: typeof speed === "number" ? speed : undefined,
         config: session.config,
       };
+      // Numbering continues from storage so a restarted backend never reuses a stored seq.
+      seqs.set(sessionId, await events.maxSeq(db, sessionId));
       try {
         const link = await connect(start, {
           onEvent: (event) => handle(sessionId, event),

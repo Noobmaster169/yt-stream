@@ -29,7 +29,11 @@ export function wsSpeechConnector(url: string): SpeechConnector {
       const finish = (reason: string) => {
         if (closed) return;
         closed = true;
-        chain = chain.then(() => handlers.onClose(reason));
+        chain = chain
+          .then(() => handlers.onClose(reason))
+          .catch((error: unknown) =>
+            log.error({ err: error instanceof Error ? error.message : String(error), sessionId: start.session_id }, "close handler failed"),
+          );
       };
 
       ws.once("open", () => {
