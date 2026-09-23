@@ -7,7 +7,7 @@ import { Transcript } from "./transcript";
 import { useSessionStream } from "./use-session-stream";
 import { VideoEmbed } from "./video-embed";
 
-export function SessionView({ snapshot }: { snapshot: Snapshot }) {
+export function SessionView({ snapshot, error }: { snapshot: Snapshot; error?: string }) {
   const state = useSessionStream(snapshot);
   return (
     <main className="grid h-screen grid-rows-[auto_1fr_auto] gap-px bg-line">
@@ -17,7 +17,10 @@ export function SessionView({ snapshot }: { snapshot: Snapshot }) {
       <section className="min-h-0 bg-bg">
         <Transcript segments={state.segments} startedAt={state.session.started_at} />
       </section>
-      <StatusBar state={state} />
+      <div>
+        {error && <p className="truncate bg-panel px-4 py-1 text-bad">{error}</p>}
+        <StatusBar state={state} />
+      </div>
     </main>
   );
 }

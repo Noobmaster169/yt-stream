@@ -14,6 +14,9 @@ export default async function Home({ searchParams }: PageProps<"/">) {
       <form action={startSession} className="mb-2 flex gap-2">
         <input
           name="url"
+          type="url"
+          required
+          aria-label="YouTube URL"
           placeholder="https://www.youtube.com/watch?v=..."
           className="flex-1 rounded border border-line bg-panel px-3 py-2 text-ink placeholder:text-ink-faint"
         />

@@ -20,6 +20,10 @@ export async function startSession(formData: FormData): Promise<void> {
 export async function stopSessionAction(formData: FormData): Promise<void> {
   const id = formData.get("id");
   if (typeof id !== "string") return;
-  await stopSession(id);
+  try {
+    await stopSession(id);
+  } catch (error) {
+    redirect(`/session/${id}?error=${encodeURIComponent(error instanceof Error ? error.message : "Could not stop the session")}`);
+  }
   revalidatePath(`/session/${id}`);
 }
