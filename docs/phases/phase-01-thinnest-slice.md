@@ -51,6 +51,7 @@ Bloomberg live (`QB5BNdBFujE`), speech on the box with `large-v3`, backend and f
 - Stop: `POST /sessions/<id>/stop` answered `stopped` and `GET /health` showed `live: []`.
 - On the box `audio.raw` grew 640000 bytes in about 20 s (16 kHz s16 mono), reaching
   21.7 MB after 11 minutes; `events.jsonl` was written alongside.
+- Browser pass (headless Chromium, final review): Ingest from the home form landed on `/session/<id>` with the embed, transcript lines appeared within 5 s and kept arriving for 90 s (`browser-live.png`); killing speech on the box turned the pill red `degraded` with a red top border within 1 s (`browser-degraded.png`); after a restart a second session from the form went live and Stop turned the pill `stopped` (`browser-stopped.png`). Screenshots are under `.superpowers/sdd/2026-09-23-phase-01-thinnest-slice/`.
 
 Surprises:
 
