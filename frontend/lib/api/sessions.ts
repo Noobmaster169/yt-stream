@@ -1,0 +1,35 @@
+import { z } from "zod";
+
+import { Session, Snapshot } from "./schemas";
+import { BackendError, get, parseAs, refusalMessage, request } from "./transport";
+
+export * from "./schemas";
+
+export function listSessions(): Promise<Session[]> {
+  return get(z.array(Session), "/sessions");
+}
+
+export async function getSnapshot(id: string): Promise<Snapshot | null> {
+  const response = await request(`/sessions/${encodeURIComponent(id)}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new BackendError(await refusalMessage(response), response.status);
+  return parseAs(Snapshot, response, "GET /sessions/:id");
+}
+
+export async function createSession(url: string): Promise<Session> {
+  const response = await request("/sessions", { method: "POST", body: JSON.stringify({ url }), timeoutMs: 30_000 });
+  if (!response.ok) throw new BackendError(await refusalMessage(response), response.status);
+  return parseAs(Session, response, "POST /sessions");
+}
+
+export async function stopSession(id: string): Promise<Session> {
+  const response = await request(`/sessions/${encodeURIComponent(id)}/stop`, { method: "POST" });
+  if (!response.ok) throw new BackendError(await refusalMessage(response), response.status);
+  return parseAs(Session, response, "POST /sessions/:id/stop");
+}
+
+/** The SSE stream, unread: the route handler hands the body to the browser. */
+export function streamEvents(id: string, after: number | null, signal: AbortSignal): Promise<Response> {
+  const query = after === null ? "" : `?after=${after}`;
+  return request(`/sessions/${encodeURIComponent(id)}/events${query}`, { signal, timeoutMs: 24 * 60 * 60 * 1000 });
+}

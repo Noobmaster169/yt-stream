@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+/* One dark ground, one amber accent, three states. Nothing else declares a colour. */
+:root {
+  color-scheme: dark;
+  --bg: #0b0e13;
+  --panel: #11151c;
+  --panel-raised: #171c25;
+  --line: #222a36;
+  --ink: #e6e9ef;
+  --ink-dim: #8b94a3;
+  --ink-faint: #5a6372;
+  --accent: #f5a524;
+  --live: #22c55e;
+  --warn: #f59e0b;
+  --bad: #ef4444;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel-raised: var(--panel-raised);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-ink-dim: var(--ink-dim);
+  --color-ink-faint: var(--ink-faint);
+  --color-accent: var(--accent);
+  --color-live: var(--live);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--ink);
+  height: 100%;
+}
