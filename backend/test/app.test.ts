@@ -9,6 +9,7 @@ import { closePool, getPool } from "../src/db";
 import { fakeSpeech } from "../src/ingest/__fakes__/fake-speech";
 import { createSessionRunner } from "../src/ingest/session-runner";
 import { createHub } from "../src/realtime/hub";
+import * as sessions from "../src/repositories/sessions";
 import { readSse } from "./sse";
 
 const URL = "https://www.youtube.com/watch?v=QB5BNdBFujE";
@@ -95,4 +96,24 @@ test("a session lives: create, snapshot, transcript, events with stale Last-Even
   const stopped = await request(app).post(`/sessions/${id}/stop`).set(auth);
   expect(stopped.body.status).toBe("stopped");
   expect((await request(app).get("/health")).body.live).toEqual([]);
+});
+
+test("the snapshot carries the latest session state", async () => {
+  const row = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  hub.publish(row.id, { type: "session", data: { ...row, status: "degraded" } });
+  const res = await request(app).get(`/sessions/${row.id}`).set(auth);
+  expect(res.status).toBe(200);
+  expect(res.body.session.status).toBe("degraded");
+});
+
+test("an SSE client that disconnects is unsubscribed", async () => {
+  const row = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  const first = await readSse(server, `/sessions/${row.id}/events`, 1);
+  expect(first[0]?.type).toBe("snapshot");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const health = { t: 1, lag_s: 0.5, gpu_ms_asr: 100, buffer_s: 2, received_at: "2026-09-23T10:00:00.000Z" };
+  expect(() => hub.publish(row.id, { type: "health", data: health })).not.toThrow();
+  const second = await readSse(server, `/sessions/${row.id}/events`, 1);
+  expect(second[0]?.type).toBe("snapshot");
+  expect(second[0]?.type === "snapshot" ? second[0].data.health : null).toEqual(health);
 });

@@ -39,6 +39,11 @@ export function createApp(deps: AppDeps): express.Express {
     // Four parameters are what make Express treat this as an error handler.
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     (error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+      // A streaming route may fail after its headers went out; a second status would throw.
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
       if (error instanceof UpstreamError) {
         res.status(error.status).json({ error: error.message, retryable: error.retryable });
         return;

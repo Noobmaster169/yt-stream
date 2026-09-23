@@ -16,6 +16,7 @@ export function eventsRouter({ db, hub }: { db: Queryable; hub: Hub }): Router {
   const router = Router();
 
   router.get("/:id/events", async (req, res, next) => {
+    let cleanup = (): void => {};
     try {
       const session = await sessions.get(db, req.params.id);
       if (!session) {
@@ -29,12 +30,28 @@ export function eventsRouter({ db, hub }: { db: Queryable; hub: Hub }): Router {
         "x-accel-buffering": "no",
       });
       res.flushHeaders();
-      const write = (event: LiveEvent) => res.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      const write = (event: LiveEvent): void => {
+        if (res.writableEnded || res.destroyed) return;
+        res.write(`id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      };
 
       // Subscribe before reading the ring so nothing published in between is lost.
       let ready = false;
       const pending: LiveEvent[] = [];
       const unsubscribe = hub.subscribe(session.id, (event) => (ready ? write(event) : pending.push(event)));
+      const keepalive = setInterval(() => {
+        if (res.writableEnded || res.destroyed) return;
+        res.write(": ping\n\n");
+      }, KEEPALIVE_MS);
+      let cleaned = false;
+      cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearInterval(keepalive);
+        unsubscribe();
+      };
+      // Registered before any await: a client that leaves during the snapshot read must still be released.
+      res.on("close", cleanup);
 
       const afterRaw = req.headers["last-event-id"] ?? req.query.after;
       const after = typeof afterRaw === "string" ? Number(afterRaw) : NaN;
@@ -50,13 +67,13 @@ export function eventsRouter({ db, hub }: { db: Queryable; hub: Hub }): Router {
       }
       ready = true;
       pending.filter((event) => event.seq > current).forEach(write);
-
-      const keepalive = setInterval(() => res.write(": ping\n\n"), KEEPALIVE_MS);
-      req.on("close", () => {
-        clearInterval(keepalive);
-        unsubscribe();
-      });
     } catch (error) {
+      cleanup();
+      // The stream is already open, so there is no status left to send; ending it lets the client reconnect.
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
       next(error);
     }
   });

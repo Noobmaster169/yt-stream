@@ -9,8 +9,10 @@ const SNAPSHOT_SEGMENTS = 200;
 export async function buildSnapshot(db: Queryable, hub: Hub, session: Session): Promise<Snapshot> {
   const seq = hub.lastSeq(session.id);
   const latestHealth = hub.latest(session.id, "health");
+  // The row was read before the caller subscribed; a session event since then is newer and would not be replayed.
+  const latestSession = hub.latest(session.id, "session");
   return {
-    session,
+    session: latestSession?.type === "session" ? latestSession.data : session,
     segments: await segments.latest(db, session.id, SNAPSHOT_SEGMENTS),
     health: latestHealth?.type === "health" ? latestHealth.data : null,
     seq,
