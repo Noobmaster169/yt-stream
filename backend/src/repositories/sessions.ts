@@ -14,10 +14,11 @@ interface Row {
   stopped_at: Date | null;
   config: Record<string, unknown>;
   models: Record<string, string>;
+  error: string | null;
   created_at: Date;
 }
 
-const COLUMNS = "id, source_url, source_file, status, started_at, stopped_at, config, models, created_at";
+const COLUMNS = "id, source_url, source_file, status, started_at, stopped_at, config, models, error, created_at";
 
 function toFoundSession(id: string, row: Row | undefined): Session {
   if (!row) throw new TerminalError(`session ${id} not found`);
@@ -84,4 +85,13 @@ export async function markOrphansDegraded(db: Queryable): Promise<Session[]> {
     `update sessions set status = 'degraded' where status in ('starting', 'live') returning ${COLUMNS}`,
   );
   return rows.map(toSession);
+}
+
+/** Stops the session and keeps why, so an error end is never a black box. */
+export async function setError(db: Queryable, id: string, error: string): Promise<Session> {
+  const { rows } = await db.query<Row>(
+    `update sessions set status = 'stopped', stopped_at = coalesce(stopped_at, now()), error = $2 where id = $1 returning ${COLUMNS}`,
+    [id, error],
+  );
+  return toFoundSession(id, rows[0]);
 }

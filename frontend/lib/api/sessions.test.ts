@@ -12,6 +12,7 @@ const session = {
   stopped_at: null,
   config: {},
   models: { asr: "large-v3" },
+  error: null,
   created_at: "2026-09-23T09:59:00.000Z",
 };
 

@@ -51,6 +51,23 @@ test("a live session stores every event, the segment, and publishes in order", a
   });
 });
 
+test("a session that speech ends with an error is stopped and keeps the message", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([started, { type: "session.ended", reason: "error", message: "yt-dlp failed" }]);
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+
+    await runner.start(created.id);
+    await speech.done;
+
+    const final = await sessions.get(tx, created.id);
+    expect(final?.status).toBe("stopped");
+    expect(final?.error).toBe("yt-dlp failed");
+    expect(final?.stopped_at).not.toBeNull();
+  });
+});
+
 test("marks the session degraded when speech closes unexpectedly", async () => {
   await inRollback(async (tx) => {
     const hub = createHub(100);

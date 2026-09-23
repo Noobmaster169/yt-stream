@@ -13,6 +13,7 @@ const session: Snapshot["session"] = {
   stopped_at: null,
   config: {},
   models: {},
+  error: null,
   created_at: "2026-09-23T00:00:00.000Z",
 };
 const seg = (id: number, t0: number, text = "x"): Segment => ({ id, session_id: "s", t0, t1: t0 + 1, text, words: [] });

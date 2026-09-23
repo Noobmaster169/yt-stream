@@ -17,6 +17,7 @@ export const Session = z.object({
   stopped_at: z.string().nullable(),
   config: z.record(z.string(), z.unknown()),
   models: z.record(z.string(), z.string()),
+  error: z.string().nullable(),
   created_at: z.string(),
 });
 export type Session = z.infer<typeof Session>;

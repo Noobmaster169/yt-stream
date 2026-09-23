@@ -15,6 +15,7 @@ export function StatusBar({ state }: { state: SessionState }) {
   return (
     <footer className={`flex items-center gap-6 bg-panel px-4 py-2 ${session.status === "degraded" ? "border-t border-bad" : ""}`}>
       <span className={STATUS_COLOR[session.status]}>● {session.status}</span>
+      {session.error && <span className="text-bad truncate">{session.error}</span>}
       <span className="text-ink-dim">t {last ? formatT(last.t1) : "--:--"}</span>
       <span className="text-ink-dim">lag {health ? `${health.lag_s.toFixed(1)}s` : "--"}</span>
       <span className="text-ink-dim">asr {health ? `${Math.round(health.gpu_ms_asr)}ms` : "--"}</span>

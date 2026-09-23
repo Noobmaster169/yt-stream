@@ -57,7 +57,11 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
       }
       case "session.ended": {
         release(sessionId);
-        if (event.reason === "error") log.error({ sessionId, message: event.message }, "speech ended the session with an error");
+        if (event.reason === "error") {
+          log.error({ sessionId, message: event.message }, "speech ended the session with an error");
+          publishSession(await sessions.setError(db, sessionId, event.message || "speech ended with an error"));
+          return;
+        }
         publishSession(await sessions.setStatus(db, sessionId, "stopped"));
         return;
       }

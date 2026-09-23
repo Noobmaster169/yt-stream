@@ -68,6 +68,18 @@ test("markOrphansDegraded degrades starting and live sessions and leaves stopped
   });
 });
 
+test("setError stops the session, keeps the message and rejects an unknown id", async () => {
+  await inRollback(async (tx) => {
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    expect(created.error).toBeNull();
+    const failed = await sessions.setError(tx, created.id, "yt-dlp failed");
+    expect(failed.status).toBe("stopped");
+    expect(failed.error).toBe("yt-dlp failed");
+    expect(failed.stopped_at).not.toBeNull();
+    await expect(sessions.setError(tx, "00000000-0000-0000-0000-000000000000", "x")).rejects.toThrow(/not found/);
+  });
+});
+
 test("segments insert and list by time range, latest ascending", async () => {
   await inRollback(async (tx) => {
     const session = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
