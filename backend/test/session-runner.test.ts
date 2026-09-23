@@ -123,3 +123,39 @@ test("numbering resumes after the last stored event", async () => {
     expect(stored[2]?.type).toBe("session.started");
   });
 });
+
+test("events after stop are ignored", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([started], { closeAfter: false });
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await runner.start(created.id);
+    await speech.done;
+    await runner.stop(created.id);
+
+    await speech.emit(segment);
+    await speech.emit(started);
+
+    expect((await sessions.get(tx, created.id))?.status).toBe("stopped");
+    expect(await segments.list(tx, created.id, {})).toEqual([]);
+    expect((await events.list(tx, created.id)).map((e) => e.type)).toEqual(["session.started"]);
+  });
+});
+
+test("concurrent starts share one link", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([started], { closeAfter: false });
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+
+    const first = runner.start(created.id);
+    const second = runner.start(created.id);
+    await Promise.all([first, second]);
+    await speech.done;
+
+    expect(speech.starts).toHaveLength(1);
+    expect(runner.live()).toEqual([created.id]);
+  });
+});

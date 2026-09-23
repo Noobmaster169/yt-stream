@@ -54,6 +54,7 @@ export function wsSpeechConnector(url: string): SpeechConnector {
           json = JSON.parse(String(data));
         } catch (error) {
           log.warn({ err: String(error), sessionId: start.session_id }, "speech sent something that is not JSON");
+          return;
         }
         const parsed = SpeechEvent.safeParse(json);
         if (!parsed.success) {

@@ -20,8 +20,12 @@ export function fakeSpeech(scripted: SpeechEvent[], options: { closeAfter?: bool
   const starts: StartMessage[] = [];
   let handlers: SpeechHandlers | null = null;
   let resolveDone!: () => void;
+  let rejectDone!: (error: unknown) => void;
   let resolveClosed!: () => void;
-  const done = new Promise<void>((r) => (resolveDone = r));
+  const done = new Promise<void>((resolve, reject) => {
+    resolveDone = resolve;
+    rejectDone = reject;
+  });
   const closed = new Promise<void>((r) => (resolveClosed = r));
   let isClosed = false;
 
@@ -35,10 +39,12 @@ export function fakeSpeech(scripted: SpeechEvent[], options: { closeAfter?: bool
   const connector: SpeechConnector = async (start, h) => {
     starts.push(start);
     handlers = h;
-    setImmediate(async () => {
-      for (const event of scripted) await h.onEvent(event);
-      if (closeAfter) await close("ended");
-      resolveDone();
+    // A throwing handler must fail the test with its cause, not leave `done` pending until a timeout.
+    setImmediate(() => {
+      void (async () => {
+        for (const event of scripted) await h.onEvent(event);
+        if (closeAfter) await close("ended");
+      })().then(resolveDone, rejectDone);
     });
     return { close: () => void close("close 1000") };
   };

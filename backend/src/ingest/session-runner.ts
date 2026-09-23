@@ -21,10 +21,21 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
   const { db, hub, connect } = deps;
   const links = new Map<string, SpeechLink>();
   const seqs = new Map<string, number>();
+  const pending = new Map<string, Promise<Session>>();
 
   const publishSession = (session: Session) => hub.publish(session.id, { type: "session", data: session });
 
+  const release = (sessionId: string): boolean => {
+    seqs.delete(sessionId);
+    return links.delete(sessionId);
+  };
+
   async function handle(sessionId: string, event: SpeechEvent): Promise<void> {
+    // Frames still queued when stop() ran must not reopen or extend a stopped session.
+    if (!links.has(sessionId)) {
+      log.debug({ sessionId, type: event.type }, "dropping an event for a session that is no longer live");
+      return;
+    }
     const seq = (seqs.get(sessionId) ?? 0) + 1;
     seqs.set(sessionId, seq);
     await events.append(db, sessionId, seq, event.type, event);
@@ -45,7 +56,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         return;
       }
       case "session.ended": {
-        links.delete(sessionId);
+        release(sessionId);
         if (event.reason === "error") log.error({ sessionId, message: event.message }, "speech ended the session with an error");
         publishSession(await sessions.setStatus(db, sessionId, "stopped"));
         return;
@@ -55,9 +66,35 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
 
   async function onClose(sessionId: string, reason: string): Promise<void> {
     // A link we removed ourselves (stop, or session.ended) is a clean close; anything else is speech dying.
-    if (!links.delete(sessionId)) return;
+    if (!release(sessionId)) return;
     log.warn({ sessionId, reason }, "speech closed the socket while the session was live");
     publishSession(await sessions.setStatus(db, sessionId, "degraded"));
+  }
+
+  async function connectSession(session: Session): Promise<Session> {
+    const sessionId = session.id;
+    const speed = session.config.speed;
+    const start: StartMessage = {
+      session_id: sessionId,
+      url: session.source_url ?? undefined,
+      file: session.source_file ?? undefined,
+      speed: typeof speed === "number" ? speed : undefined,
+      config: session.config,
+    };
+    // Numbering continues from storage so a restarted backend never reuses a stored seq.
+    seqs.set(sessionId, await events.maxSeq(db, sessionId));
+    try {
+      const link = await connect(start, {
+        onEvent: (event) => handle(sessionId, event),
+        onClose: (reason) => onClose(sessionId, reason),
+      });
+      links.set(sessionId, link);
+    } catch (error) {
+      seqs.delete(sessionId);
+      publishSession(await sessions.setStatus(db, sessionId, "degraded"));
+      throw error;
+    }
+    return session;
   }
 
   return {
@@ -65,31 +102,20 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
       const session = await sessions.get(db, sessionId);
       if (!session) throw new TerminalError(`session ${sessionId} not found`);
       if (links.has(sessionId)) return session;
-      const speed = session.config.speed;
-      const start: StartMessage = {
-        session_id: sessionId,
-        url: session.source_url ?? undefined,
-        file: session.source_file ?? undefined,
-        speed: typeof speed === "number" ? speed : undefined,
-        config: session.config,
-      };
-      // Numbering continues from storage so a restarted backend never reuses a stored seq.
-      seqs.set(sessionId, await events.maxSeq(db, sessionId));
+      // A second start while the first is still connecting must not open a second socket.
+      const inFlight = pending.get(sessionId);
+      if (inFlight) return inFlight;
+      const connecting = connectSession(session);
+      pending.set(sessionId, connecting);
       try {
-        const link = await connect(start, {
-          onEvent: (event) => handle(sessionId, event),
-          onClose: (reason) => onClose(sessionId, reason),
-        });
-        links.set(sessionId, link);
-      } catch (error) {
-        publishSession(await sessions.setStatus(db, sessionId, "degraded"));
-        throw error;
+        return await connecting;
+      } finally {
+        pending.delete(sessionId);
       }
-      return session;
     },
     async stop(sessionId) {
       const link = links.get(sessionId);
-      links.delete(sessionId);
+      release(sessionId);
       const session = await sessions.setStatus(db, sessionId, "stopped");
       publishSession(session);
       link?.close();
