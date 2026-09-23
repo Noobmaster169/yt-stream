@@ -10,6 +10,12 @@ Current phase: **2, speakers**. Phase 1 is done (`docs/phases/phase-01-thinnest-
 4. Names and polish: naming, merges, topics, delay slider, status bar. Not started.
 5. Replay and deploy: file input, compare page, compose on the box. Not started.
 
+## Deployed
+
+Since 2026-09-23 the api runs on the Monash box behind `https://antiques-hazelnut-footman.ngrok-free.dev`
+with speech on the same box's GPU; `deploy/README.md` is the runbook. A push to `main` reaches
+the box within three minutes. The frontend is a Vercel project pointed at that URL.
+
 ## Deferred
 
 Anything found outside the current phase's scope is written here, not built.
