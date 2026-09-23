@@ -6,7 +6,6 @@ node_modules/
 dist/
 __pycache__/
 .venv/
-data/
 *.tsbuildinfo
 .superpowers/
 speech/data/
@@ -16,3 +15,5 @@ speech/.pytest_cache/
 backend/.env
 frontend/.env.local
 frontend/next-env.d.ts
+frontend/AGENTS.md
+frontend/CLAUDE.md

@@ -19,10 +19,12 @@ cd ~/yt-stream/speech && pip install -e ".[dev]" && python -m speech.server
 # on your machine, a tunnel so the backend reaches it as localhost:8100
 ../vps/monash.sh -N -L 8100:127.0.0.1:8100
 
-# backend
+# backend: copy the env file, then set the secret in it
+cd backend && cp .env.example .env
 cd backend && docker compose -f compose.local.yaml up -d && pnpm install && pnpm db:migrate && pnpm dev
 
-# frontend
+# frontend: copy the env file and set the same secret as the backend
+cd frontend && cp .env.example .env.local
 cd frontend && pnpm install && pnpm dev
 ```
 
