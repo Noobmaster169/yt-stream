@@ -1,0 +1,98 @@
+import type { Session, SpeechEvent, StartMessage } from "../contracts";
+import type { Queryable } from "../db";
+import { TerminalError } from "../lib/errors";
+import { childLogger } from "../lib/logger";
+import type { Hub } from "../realtime/hub";
+import * as events from "../repositories/events";
+import * as segments from "../repositories/segments";
+import * as sessions from "../repositories/sessions";
+import type { SpeechConnector, SpeechLink } from "./speech-client";
+
+const log = childLogger({ module: "session-runner" });
+
+export interface SessionRunner {
+  start(sessionId: string): Promise<Session>;
+  stop(sessionId: string): Promise<Session>;
+  live(): string[];
+}
+
+/** Persist first, publish second: what the browser sees is always already stored. */
+export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: SpeechConnector }): SessionRunner {
+  const { db, hub, connect } = deps;
+  const links = new Map<string, SpeechLink>();
+  const seqs = new Map<string, number>();
+
+  const publishSession = (session: Session) => hub.publish(session.id, { type: "session", data: session });
+
+  async function handle(sessionId: string, event: SpeechEvent): Promise<void> {
+    const seq = (seqs.get(sessionId) ?? 0) + 1;
+    seqs.set(sessionId, seq);
+    await events.append(db, sessionId, seq, event.type, event);
+    switch (event.type) {
+      case "session.started": {
+        publishSession(await sessions.markStarted(db, sessionId, { startedAt: event.started_at, models: event.models }));
+        return;
+      }
+      case "asr.segment": {
+        const words = event.words.map((w) => ({ ...w, speaker_id: null }));
+        const stored = await segments.insert(db, sessionId, { t0: event.t0, t1: event.t1, text: event.text, words });
+        hub.publish(sessionId, { type: "segment", data: stored });
+        return;
+      }
+      case "health": {
+        const { type: _type, ...rest } = event;
+        hub.publish(sessionId, { type: "health", data: { ...rest, received_at: new Date().toISOString() } });
+        return;
+      }
+      case "session.ended": {
+        links.delete(sessionId);
+        if (event.reason === "error") log.error({ sessionId, message: event.message }, "speech ended the session with an error");
+        publishSession(await sessions.setStatus(db, sessionId, "stopped"));
+        return;
+      }
+    }
+  }
+
+  async function onClose(sessionId: string, reason: string): Promise<void> {
+    // A link we removed ourselves (stop, or session.ended) is a clean close; anything else is speech dying.
+    if (!links.delete(sessionId)) return;
+    log.warn({ sessionId, reason }, "speech closed the socket while the session was live");
+    publishSession(await sessions.setStatus(db, sessionId, "degraded"));
+  }
+
+  return {
+    async start(sessionId) {
+      const session = await sessions.get(db, sessionId);
+      if (!session) throw new TerminalError(`session ${sessionId} not found`);
+      if (links.has(sessionId)) return session;
+      const speed = session.config.speed;
+      const start: StartMessage = {
+        session_id: sessionId,
+        url: session.source_url ?? undefined,
+        file: session.source_file ?? undefined,
+        speed: typeof speed === "number" ? speed : undefined,
+        config: session.config,
+      };
+      try {
+        const link = await connect(start, {
+          onEvent: (event) => handle(sessionId, event),
+          onClose: (reason) => onClose(sessionId, reason),
+        });
+        links.set(sessionId, link);
+      } catch (error) {
+        publishSession(await sessions.setStatus(db, sessionId, "degraded"));
+        throw error;
+      }
+      return session;
+    },
+    async stop(sessionId) {
+      const link = links.get(sessionId);
+      links.delete(sessionId);
+      const session = await sessions.setStatus(db, sessionId, "stopped");
+      publishSession(session);
+      link?.close();
+      return session;
+    },
+    live: () => [...links.keys()],
+  };
+}
