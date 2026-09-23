@@ -51,8 +51,13 @@ export function createHub(capacity: number): Hub {
       ch.listeners.add(listener);
       return () => ch.listeners.delete(listener);
     },
-    since: (sessionId, seq) => channel(sessionId).ring.since(seq),
-    lastSeq: (sessionId) => channel(sessionId).ring.lastSeq(),
-    latest: (sessionId, type) => channel(sessionId).latest.get(type) ?? null,
+    // Reads never allocate, so a caller probing unknown ids cannot grow memory.
+    since(sessionId, seq) {
+      const ch = channels.get(sessionId);
+      if (ch) return ch.ring.since(seq);
+      return seq === 0 ? [] : null;
+    },
+    lastSeq: (sessionId) => channels.get(sessionId)?.ring.lastSeq() ?? 0,
+    latest: (sessionId, type) => channels.get(sessionId)?.latest.get(type) ?? null,
   };
 }

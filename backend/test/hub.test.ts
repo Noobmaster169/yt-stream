@@ -44,3 +44,12 @@ test("a listener that throws does not stop the others", () => {
   hub.publish("a", health(1));
   expect(seen).toEqual([1]);
 });
+
+test("reads of an unknown session allocate nothing", () => {
+  const hub = createHub(10);
+  expect(hub.since("ghost", 0)).toEqual([]);
+  expect(hub.since("ghost", 3)).toBeNull();
+  expect(hub.lastSeq("ghost")).toBe(0);
+  expect(hub.latest("ghost", "health")).toBeNull();
+  expect(hub.publish("ghost", health(1)).seq).toBe(1);
+});
