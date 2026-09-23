@@ -102,3 +102,33 @@ def test_recorder_writes_audio_and_events(tmp_path: Path):
     assert (tmp_path / "rec1" / "audio.raw").stat().st_size == FRAME_BYTES * 11
     lines = (tmp_path / "rec1" / "events.jsonl").read_text().splitlines()
     assert [json.loads(line)["type"] for line in lines] == ["session.started", "asr.segment", "health", "session.ended"]
+
+
+def test_recorder_failure_still_ends_the_session_with_an_error(tmp_path: Path):
+    class FullDisk(Recorder):
+        # A full disk fails every later write, so the ended event cannot be recorded either.
+        full = False
+
+        def write_audio(self, frame: bytes) -> None:
+            self.full = True
+            raise OSError("disk full")
+
+        def write_event(self, event) -> None:
+            if self.full:
+                raise OSError("disk full")
+            super().write_event(event)
+
+    start = StartMessage(session_id="full", file="x.wav")
+    recorder = FullDisk(tmp_path, "full")
+    events = list(run_session(start, ListSource([LOUD] * 3), FakeTranscriber([]), recorder=recorder, now=ticking(0.0)))
+    recorder.close()
+    assert events[-1] == SessionEnded(reason="error", message="disk full")
+
+
+def test_closing_the_generator_early_stops_the_source():
+    start = StartMessage(session_id="s1", file="x.wav")
+    source = ListSource([LOUD] * 20)
+    session = run_session(start, source, FakeTranscriber([]), now=ticking(0.0))
+    assert isinstance(next(session), SessionStarted)
+    session.close()
+    assert source.stopped is True

@@ -41,15 +41,23 @@ def run_session(
             yield record(segment)
         yield record(Health(t=clock.t, lag_s=round((now() - started_wall) - chunk.t1, 3), gpu_ms_asr=round(asr_ms, 1), buffer_s=chunker.buffered_s))
 
-    yield record(SessionStarted(
-        session_id=start.session_id,
-        started_at=datetime.now(timezone.utc).isoformat(),
-        source=source.describe(),
-        models={"asr": transcriber.name},
-        config=start.config,
-    ))
+    def ended(event: SessionEnded) -> SessionEnded:
+        # The event already carries the first error; failing to write it must not replace that error.
+        try:
+            record(event)
+        except OSError:
+            pass
+        return event
+
     stopped = False
     try:
+        yield record(SessionStarted(
+            session_id=start.session_id,
+            started_at=datetime.now(timezone.utc).isoformat(),
+            source=source.describe(),
+            models={"asr": transcriber.name},
+            config=start.config,
+        ))
         for raw in source.frames():
             if stop is not None and stop.is_set():
                 stopped = True
@@ -67,4 +75,7 @@ def run_session(
             yield from transcribe(tail)
         yield record(SessionEnded(reason="stopped" if stopped else "source_ended"))
     except Exception as error:
-        yield record(SessionEnded(reason="error", message=str(error)))
+        yield ended(SessionEnded(reason="error", message=str(error)))
+    finally:
+        # A consumer that closes early (socket gone) must still release the source.
+        source.stop()
