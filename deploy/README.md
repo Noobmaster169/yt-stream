@@ -79,6 +79,7 @@ Reach speech from a dev machine (it binds to the docker bridge, not loopback):
 
 Vercel, root directory `frontend`, framework Next.js. Environment variables:
 `BACKEND_URL=https://antiques-hazelnut-footman.ngrok-free.dev` and `API_SHARED_SECRET`
-equal to the box's. Nothing is `NEXT_PUBLIC_`. The events proxy route sets
+equal to the box's, and `ACCESS_PASSWORD`, the dashboard password (unset locks everyone
+out; changing it signs everyone out). Nothing is `NEXT_PUBLIC_`. The events proxy route sets
 `maxDuration = 300`, the platform's ceiling; the browser reconnects with `Last-Event-ID`
 when a stream is cut there, and the backend replays from its ring or sends a snapshot.
