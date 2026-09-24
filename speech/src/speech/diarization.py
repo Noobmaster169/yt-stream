@@ -1,0 +1,76 @@
+"""Every step, the last window of audio through the diarizer, and its local speakers through the registry."""
+
+import time
+from collections import deque
+from typing import Callable
+
+import numpy as np
+
+from speech.clock import SAMPLE_RATE
+from speech.diarizer import Diarizer, LocalSpeaker
+from speech.events import DiarTurns, DiarWindow, Event, Match, SessionConfig, SpeakerMerged, SpeakerNew, Turn
+from speech.registry import Registry
+
+
+def _usable(local: LocalSpeaker, min_speech_s: float) -> bool:
+    e = local.embedding
+    if local.speech_s < min_speech_s or e is None or not local.turns:
+        return False
+    return bool(np.all(np.isfinite(e))) and bool(np.any(e != 0))
+
+
+class Diarization:
+    def __init__(self, config: SessionConfig, diarizer: Diarizer, now: Callable[[], float] = time.time) -> None:
+        self.config = config
+        self.diarizer = diarizer
+        self.now = now
+        self.registry = Registry(config.match_threshold, config.merge_threshold)
+        self.gpu_ms = 0.0
+        self._ring: deque[np.ndarray] = deque()
+        self._ring_samples = 0
+        self._next_step = config.diar_step_s
+        self._next_merge = config.merge_every_s
+
+    def push(self, frame: np.ndarray, t1: float) -> list[Event]:
+        self._ring.append(frame)
+        self._ring_samples += len(frame)
+        limit = int(self.config.diar_window_s * SAMPLE_RATE)
+        while self._ring_samples - len(self._ring[0]) >= limit:
+            self._ring_samples -= len(self._ring.popleft())
+        if t1 < self._next_step:
+            return []
+        while self._next_step <= t1:
+            self._next_step += self.config.diar_step_s
+        events = self._window(t1)
+        if t1 >= self._next_merge:
+            while self._next_merge <= t1:
+                self._next_merge += self.config.merge_every_s
+            events += [SpeakerMerged(speaker_id=gone, into=kept, score=score) for gone, kept, score in self.registry.merge()]
+        return events
+
+    def _window(self, t1: float) -> list[Event]:
+        audio = np.concatenate(list(self._ring))
+        w0 = round(max(0.0, t1 - len(audio) / SAMPLE_RATE), 3)
+        before = self.now()
+        locals_ = self.diarizer.diarize(audio)
+        self.gpu_ms = round((self.now() - before) * 1000.0, 1)
+
+        usable = [s for s in locals_ if _usable(s, self.config.min_speech_s)]
+        assignments = self.registry.match([(s.embedding, w0 + s.turns[0][0], w0 + s.turns[-1][1]) for s in usable])
+        by_label = dict(zip((s.label for s in usable), assignments))
+
+        events: list[Event] = []
+        matches: list[Match] = []
+        turns: list[Turn] = []
+        for local in locals_:
+            a = by_label.get(local.label)
+            if a is None:
+                matches.append(Match(local=local.label, speech_s=round(local.speech_s, 1), speaker_id=None, scores={}))
+                continue
+            if a.new:
+                events.append(SpeakerNew(speaker_id=a.speaker_id, first_seen_t=round(w0 + local.turns[0][0], 3)))
+            matches.append(Match(local=local.label, speech_s=round(local.speech_s, 1), speaker_id=a.speaker_id, scores=a.scores, new=a.new))
+            turns += [Turn(t0=round(w0 + x, 3), t1=round(w0 + y, 3), speaker_id=a.speaker_id) for x, y in local.turns]
+        turns.sort(key=lambda t: t.t0)
+        events.append(DiarTurns(window=DiarWindow(t0=w0, t1=round(t1, 3)), turns=turns, matches=matches, gpu_ms=self.gpu_ms))
+        return events

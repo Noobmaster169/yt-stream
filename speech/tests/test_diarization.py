@@ -1,0 +1,100 @@
+import numpy as np
+
+from speech.diarization import Diarization
+from speech.diarizer import FakeDiarizer, LocalSpeaker
+from speech.events import DiarTurns, SessionConfig, SpeakerMerged, SpeakerNew
+
+FRAME = np.zeros(8000, dtype=np.float32)  # 0.5 s
+
+
+def emb(*xs: float) -> np.ndarray:
+    return np.array(xs, dtype=np.float32)
+
+
+def feed(d: Diarization, seconds: float, start: float = 0.0) -> list:
+    out = []
+    t = start
+    while t < start + seconds - 1e-9:
+        t = round(t + 0.5, 3)
+        out += d.push(FRAME, t)
+    return out
+
+
+def ticking():
+    clock = {"now": 0.0}
+
+    def now() -> float:
+        clock["now"] += 0.25
+        return clock["now"]
+
+    return now
+
+
+def test_nothing_before_the_first_step():
+    d = Diarization(SessionConfig(), FakeDiarizer([]))
+    assert feed(d, 9.5) == []
+
+
+def test_first_window_is_short_and_starts_at_zero():
+    fake = FakeDiarizer([[LocalSpeaker("SPEAKER_00", emb(1, 0), [(1.0, 6.0)])]])
+    d = Diarization(SessionConfig(), fake, now=ticking())
+    events = feed(d, 10.0)
+    assert fake.calls == [10.0]
+    new, turns = events
+    assert new == SpeakerNew(speaker_id="S1", first_seen_t=1.0)
+    assert isinstance(turns, DiarTurns)
+    assert (turns.window.t0, turns.window.t1) == (0.0, 10.0)
+    assert [(t.t0, t.t1, t.speaker_id) for t in turns.turns] == [(1.0, 6.0, "S1")]
+    assert turns.matches[0].new and turns.matches[0].speech_s == 5.0
+    assert turns.gpu_ms == 250.0 and d.gpu_ms == 250.0
+
+
+def test_window_is_capped_and_turns_are_absolute():
+    script = [[] for _ in range(6)] + [[LocalSpeaker("SPEAKER_00", emb(1, 0), [(0.5, 2.0)])]]
+    fake = FakeDiarizer(script)
+    d = Diarization(SessionConfig(), fake)
+    events = feed(d, 70.0)
+    assert fake.calls[-1] == 60.0
+    turns = events[-1]
+    assert (turns.window.t0, turns.window.t1) == (10.0, 70.0)
+    assert [(t.t0, t.t1) for t in turns.turns] == [(10.5, 12.0)]
+
+
+def test_same_voice_keeps_its_id_across_windows():
+    voice = [LocalSpeaker("SPEAKER_00", emb(1, 0.05), [(0.0, 8.0)])]
+    fake = FakeDiarizer([voice, [LocalSpeaker("SPEAKER_01", emb(1, 0.1), [(2.0, 9.0)])]])
+    d = Diarization(SessionConfig(), fake)
+    events = feed(d, 20.0)
+    turns = [e for e in events if isinstance(e, DiarTurns)]
+    assert [t.turns[0].speaker_id for t in turns] == ["S1", "S1"]
+    assert turns[1].matches[0].scores["S1"] > 0.99
+    assert [e for e in events if isinstance(e, SpeakerNew)] == [SpeakerNew(speaker_id="S1", first_seen_t=0.0)]
+
+
+def test_short_local_is_skipped_not_matched():
+    fake = FakeDiarizer([[LocalSpeaker("SPEAKER_00", emb(1, 0), [(0.0, 1.0)])]])
+    events = feed(Diarization(SessionConfig(), fake), 10.0)
+    [turns] = events
+    assert turns.turns == [] and turns.matches[0].speaker_id is None and turns.matches[0].scores == {}
+
+
+def test_local_without_embedding_is_skipped_not_matched():
+    fake = FakeDiarizer([[LocalSpeaker("A", None, [(0.0, 5.0)]), LocalSpeaker("B", emb(np.nan, 1), [(5.0, 9.0)])]])
+    [turns] = feed(Diarization(SessionConfig(), fake), 10.0)
+    assert [m.speaker_id for m in turns.matches] == [None, None]
+    assert turns.turns == []
+
+
+def test_silent_window_emits_turns_with_nothing():
+    [turns] = feed(Diarization(SessionConfig(), FakeDiarizer([[]])), 10.0)
+    assert turns.turns == [] and turns.matches == []
+
+
+def test_merge_runs_on_its_own_schedule():
+    config = SessionConfig(merge_every_s=20.0, match_threshold=0.99, merge_threshold=0.9)
+    a = LocalSpeaker("SPEAKER_00", emb(1, 0), [(0.0, 4.0)])
+    b = LocalSpeaker("SPEAKER_01", emb(1, 0.3), [(5.0, 9.0)])  # 0.958: a new speaker at 0.99, merged at 0.9
+    fake = FakeDiarizer([[a, b], []])
+    events = feed(Diarization(config, fake), 20.0)
+    assert [type(e).__name__ for e in events] == ["SpeakerNew", "SpeakerNew", "DiarTurns", "DiarTurns", "SpeakerMerged"]
+    assert events[-1] == SpeakerMerged(speaker_id="S2", into="S1", score=0.958)
