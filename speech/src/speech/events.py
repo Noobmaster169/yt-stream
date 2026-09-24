@@ -11,6 +11,14 @@ class SessionConfig(BaseModel):
     silence_s: float = 0.5
     model: str = "large-v3"
     language: str = "en"
+    # Diarization. Thresholds live here so a replay can change them without a deploy.
+    diarize: bool = True
+    diar_window_s: float = 60.0
+    diar_step_s: float = 10.0
+    match_threshold: float = 0.6
+    merge_threshold: float = 0.75
+    merge_every_s: float = 120.0
+    min_speech_s: float = 1.5
 
 
 class StartMessage(BaseModel):
@@ -54,11 +62,56 @@ class AsrSegment(BaseModel):
     words: list[Word]
 
 
+class Turn(BaseModel):
+    t0: float
+    t1: float
+    speaker_id: str
+
+
+class Match(BaseModel):
+    """One local speaker of a window and how it was matched; speaker_id is None when it was skipped."""
+
+    local: str
+    speech_s: float
+    speaker_id: str | None
+    scores: dict[str, float]
+    new: bool = False
+
+
+class DiarWindow(BaseModel):
+    t0: float
+    t1: float
+
+
+class DiarTurns(BaseModel):
+    type: Literal["diar.turns"] = "diar.turns"
+    window: DiarWindow
+    turns: list[Turn]
+    matches: list[Match]
+    gpu_ms: float
+
+
+class SpeakerNew(BaseModel):
+    type: Literal["speaker.new"] = "speaker.new"
+    speaker_id: str
+    first_seen_t: float
+
+
+class SpeakerMerged(BaseModel):
+    """speaker_id is folded into `into` and never emitted again."""
+
+    type: Literal["speaker.merged"] = "speaker.merged"
+    speaker_id: str
+    into: str
+    score: float
+
+
 class Health(BaseModel):
     type: Literal["health"] = "health"
     t: float
     lag_s: float
     gpu_ms_asr: float
+    gpu_ms_diar: float = 0.0
     buffer_s: float
 
 
@@ -68,7 +121,10 @@ class SessionEnded(BaseModel):
     message: str = ""
 
 
-Event = Annotated[Union[SessionStarted, AsrSegment, Health, SessionEnded], Field(discriminator="type")]
+Event = Annotated[
+    Union[SessionStarted, AsrSegment, DiarTurns, SpeakerNew, SpeakerMerged, Health, SessionEnded],
+    Field(discriminator="type"),
+]
 
 _event_adapter: TypeAdapter[Event] = TypeAdapter(Event)
 
