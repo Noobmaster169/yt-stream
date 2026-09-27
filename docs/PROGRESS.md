@@ -46,3 +46,6 @@ Anything found outside the current phase's scope is written here, not built.
   merge threshold.
 - Production speech still runs phase 1 code until this branch is pushed to `main`; the push
   restarts it with diarization on and about 16 GB of GPU memory in use.
+- The relabel flash compares stored speakers, not displayed ones: a word with no speaker is drawn
+  in its neighbour's colour, and when a later window gives it another speaker its colour changes
+  without a flash. Compare the folded, resolved ids of the segment before and after instead.
