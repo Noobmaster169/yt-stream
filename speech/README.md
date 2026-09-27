@@ -47,6 +47,19 @@ the `diarize` env has torch, and an env without it needs `LD_LIBRARY_PATH` point
 `site-packages/nvidia/cublas/lib` and `site-packages/nvidia/cudnn/lib`.
 
 Env: `SPEECH_HOST`, `SPEECH_PORT`, `SPEECH_DATA`, `SPEECH_MODEL` (default `large-v3`;
-`small` is handy for a quick check). Every session leaves `data/<session_id>/audio.raw`
+`small` is handy for a quick check), `SPEECH_DIAR_MODEL` (default
+`pyannote/speaker-diarization-community-1`), `HF_HUB_OFFLINE=1`. The gated diarization
+model is already in `~/.cache/huggingface` on the box, so no token is needed there. A
+fresh box needs one `HF_TOKEN` download first. Every session leaves `data/<session_id>/audio.raw`
 (16 kHz mono s16le) and `events.jsonl`. Replay one later with `{"file": ".../audio.raw"}`
 once phase 5 teaches `FileSource` about raw input; until then point it at any file ffmpeg reads.
+
+GPU test on the box (opt in, needs recorded audio and the `diarize` env; Task 4 Step 5):
+
+```bash
+HF_HUB_OFFLINE=1 SPEECH_GPU_AUDIO=.../audio.raw PYTHONPATH=src python -m pytest -q --durations=3 \
+  tests/test_pyannote_gpu.py tests/test_diarization.py tests/test_registry.py
+```
+
+On the box this took 29.5 s for 3 minutes of audio: 18 windows, 3 speakers, a median of
+1.6 s per window.

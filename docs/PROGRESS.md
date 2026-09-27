@@ -5,7 +5,7 @@ Current phase: **2, speakers**. Phase 1 is done (`docs/phases/phase-01-thinnest-
 ## Phases
 
 1. Thinnest slice: ASR only, transcript under the video. Done 2026-09-23.
-2. Speakers: windowed diarization, registry, turns, speakers panel. Current, not started.
+2. Speakers: windowed diarization, registry, turns, speakers panel. In progress.
 3. Claims: extraction, evidence check, claims feed, audit drawer. Not started.
 4. Names and polish: naming, merges, topics, delay slider, status bar. Not started.
 5. Replay and deploy: file input, compare page, compose on the box. Not started.
@@ -29,3 +29,12 @@ Anything found outside the current phase's scope is written here, not built.
   the speech tests over when upgrading.
 - Speech logs an unhandled `WebSocketDisconnect` traceback on stop, when it sends
   `session.ended` after the backend has closed the socket; catch it.
+- Names, roles and confidence columns come in phase 4.
+- Overlapping speech is flattened by pyannote's exclusive view, so each word has one speaker by design.
+- Nothing reads the `turns` table yet; it is audit data for the phase 3 drawer.
+- A diarizer exception ends the whole session with an error, and ASR stops with it. Decide
+  whether a failed window should be skipped instead, which needs a warning event.
+- Backend tests default to Postgres on 5434. `TEST_PG_PORT` overrides it for when another
+  local stack holds that port.
+- Speaker history (timeline, talk totals) lives in the backend process only, which is fine
+  while sessions are never resumed after a restart.
