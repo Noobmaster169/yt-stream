@@ -1,5 +1,5 @@
 import { stopSessionAction } from "@/app/actions/sessions";
-import { formatT } from "@/lib/format";
+import { formatT, shortModel } from "@/lib/format";
 import type { SessionState } from "@/lib/session-state";
 
 const STATUS_COLOR: Record<SessionState["session"]["status"], string> = {
@@ -12,16 +12,19 @@ const STATUS_COLOR: Record<SessionState["session"]["status"], string> = {
 export function StatusBar({ state }: { state: SessionState }) {
   const { session, health, connection } = state;
   const last = state.segments.at(-1);
+  const diarModel = shortModel(session.models.diarization);
   return (
-    <footer className={`flex items-center gap-6 bg-panel px-4 py-2 ${session.status === "degraded" ? "border-t border-bad" : ""}`}>
+    <footer className={`flex flex-wrap items-center gap-x-6 gap-y-1 bg-panel px-4 py-2 ${session.status === "degraded" ? "border-t border-bad" : ""}`}>
       <span className={STATUS_COLOR[session.status]}>● {session.status}</span>
       {session.error && <span className="text-bad truncate">{session.error}</span>}
       <span className="text-ink-dim">t {last ? formatT(last.t1) : "--:--"}</span>
       <span className="text-ink-dim">lag {health ? `${health.lag_s.toFixed(1)}s` : "--"}</span>
       <span className="text-ink-dim">asr {health ? `${Math.round(health.gpu_ms_asr)}ms` : "--"}</span>
+      <span className="text-ink-dim">diar {health && health.gpu_ms_diar > 0 ? `${Math.round(health.gpu_ms_diar)}ms` : "--"}</span>
       <span className="text-ink-dim">buffer {health ? `${health.buffer_s.toFixed(1)}s` : "--"}</span>
       <span className={connection === "open" ? "text-live" : "text-warn"}>sse {connection}</span>
       <span className="text-ink-faint">{session.models.asr ?? ""}</span>
+      {diarModel && <span className="text-ink-faint">{diarModel}</span>}
       {session.status !== "stopped" && (
         <form action={stopSessionAction} className="ml-auto">
           <input type="hidden" name="id" value={session.id} />
