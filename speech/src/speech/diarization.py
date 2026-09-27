@@ -30,6 +30,7 @@ class Diarization:
         self._ring_samples = 0
         self._next_step = config.diar_step_s
         self._next_merge = config.merge_every_s
+        self._last_t1 = 0.0
 
     def push(self, frame: np.ndarray, t1: float) -> list[Event]:
         self._ring.append(frame)
@@ -48,7 +49,13 @@ class Diarization:
             events += [SpeakerMerged(speaker_id=gone, into=kept, score=score) for gone, kept, score in self.registry.merge()]
         return events
 
+    def finish(self, t1: float) -> list[Event]:
+        """At source end the tail since the last step would otherwise stay unlabelled, and a late voice unmerged."""
+        events = self._window(t1) if self._ring and t1 > self._last_t1 else []
+        return events + [SpeakerMerged(speaker_id=gone, into=kept, score=score) for gone, kept, score in self.registry.merge()]
+
     def _window(self, t1: float) -> list[Event]:
+        self._last_t1 = t1
         audio = np.concatenate(list(self._ring))
         w0 = round(max(0.0, t1 - len(audio) / SAMPLE_RATE), 3)
         before = self.now()

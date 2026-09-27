@@ -86,6 +86,9 @@ def run_session(
         tail = chunker.flush()
         if tail:
             yield from transcribe(tail)
+        if diarization is not None and not stopped:
+            for event in diarization.finish(clock.t):
+                yield record(event)
         yield record(SessionEnded(reason="stopped" if stopped else "source_ended"))
     except Exception as error:
         yield ended(SessionEnded(reason="error", message=str(error)))

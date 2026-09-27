@@ -41,7 +41,9 @@ def test_websocket_session_over_a_file(tmp_path: Path):
             events.append(event)
             if event.type == "session.ended":
                 break
-    assert [e.type for e in events] == ["session.started", "asr.segment", "health", "session.ended"]
+    # The 3 s file never reaches a scheduled step; source end still diarizes it once.
+    assert [e.type for e in events] == ["session.started", "asr.segment", "health", "diar.turns", "session.ended"]
+    assert (events[3].window.t0, events[3].window.t1) == (0.0, 3.0)
     assert events[1].text == "tone" and events[1].t0 == 0.0
     assert events[-1].reason == "source_ended"
     assert (tmp_path / "t1" / "audio.raw").stat().st_size == 16000 * 3 * 2

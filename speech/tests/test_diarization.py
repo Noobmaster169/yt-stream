@@ -98,3 +98,31 @@ def test_merge_runs_on_its_own_schedule():
     events = feed(Diarization(config, fake), 20.0)
     assert [type(e).__name__ for e in events] == ["SpeakerNew", "SpeakerNew", "DiarTurns", "DiarTurns", "SpeakerMerged"]
     assert events[-1] == SpeakerMerged(speaker_id="S2", into="S1", score=0.958)
+
+
+def test_finish_runs_a_last_window_over_the_tail_then_merges():
+    config = SessionConfig(merge_every_s=100.0, match_threshold=0.99, merge_threshold=0.9)
+    a = LocalSpeaker("SPEAKER_00", emb(1, 0), [(0.0, 4.0)])
+    b = LocalSpeaker("SPEAKER_01", emb(1, 0.3), [(5.0, 9.0)])
+    fake = FakeDiarizer([[], [a, b]])
+    d = Diarization(config, fake)
+    feed(d, 13.0)
+    events = d.finish(13.0)
+    assert fake.calls == [10.0, 13.0]
+    assert [type(e).__name__ for e in events] == ["SpeakerNew", "SpeakerNew", "DiarTurns", "SpeakerMerged"]
+    assert (events[2].window.t0, events[2].window.t1) == (0.0, 13.0)
+    assert events[-1] == SpeakerMerged(speaker_id="S2", into="S1", score=0.958)
+
+
+def test_finish_on_a_window_boundary_only_merges():
+    fake = FakeDiarizer([[]])
+    d = Diarization(SessionConfig(), fake)
+    feed(d, 10.0)
+    assert d.finish(10.0) == []
+    assert fake.calls == [10.0]
+
+
+def test_finish_with_no_audio_does_nothing():
+    fake = FakeDiarizer([])
+    assert Diarization(SessionConfig(), fake).finish(0.0) == []
+    assert fake.calls == []

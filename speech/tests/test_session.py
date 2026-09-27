@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 
 from speech.asr import FakeTranscriber
-from speech.events import AsrSegment, Health, SessionEnded, SessionStarted, StartMessage, Word
+from speech.diarizer import FakeDiarizer, LocalSpeaker
+from speech.events import AsrSegment, DiarTurns, Health, SessionConfig, SessionEnded, SessionStarted, SpeakerNew, StartMessage, Word
 from speech.recorder import Recorder
 from speech.session import run_session
 from speech.source import FRAME_BYTES
@@ -134,10 +135,6 @@ def test_closing_the_generator_early_stops_the_source():
     assert source.stopped is True
 
 
-from speech.diarizer import FakeDiarizer, LocalSpeaker
-from speech.events import DiarTurns, SessionConfig, SpeakerNew
-
-
 def test_diarization_events_follow_the_frame_that_completed_the_step():
     frames = [LOUD] * 20 + [QUIET] * 2  # 11 s
     diarizer = FakeDiarizer([[LocalSpeaker("SPEAKER_00", np.array([1.0, 0.0], dtype=np.float32), [(0.0, 9.0)])]])
@@ -149,7 +146,7 @@ def test_diarization_events_follow_the_frame_that_completed_the_step():
     assert kinds.index("SpeakerNew") < kinds.index("DiarTurns")
     turns = next(e for e in events if isinstance(e, DiarTurns))
     assert (turns.window.t0, turns.window.t1) == (0.0, 10.0)
-    assert diarizer.calls == [10.0]
+    assert diarizer.calls == [10.0, 11.0]  # the second is the tail window at source end
 
 
 def test_diarize_false_or_no_diarizer_means_no_speaker_events():
@@ -172,3 +169,32 @@ def test_health_carries_the_last_diarization_time():
     healths = [e for e in events if isinstance(e, Health)]
     assert healths[0].gpu_ms_diar == 0.0
     assert healths[-1].gpu_ms_diar > 0.0
+
+
+def test_source_end_diarizes_the_tail_before_ending():
+    frames = [LOUD] * 20 + [QUIET] * 6  # 13 s: one scheduled window at 10 s, the last 3 s only reach finish
+    diarizer = FakeDiarizer([[], [LocalSpeaker("SPEAKER_00", np.array([1.0, 0.0], dtype=np.float32), [(10.5, 12.0)])]])
+    start = StartMessage(session_id="s1", file="x.wav")
+    events = list(run_session(start, ListSource(frames), FakeTranscriber([]), now=ticking(0.0), diarizer=diarizer))
+    assert diarizer.calls == [10.0, 13.0]
+    last = [e for e in events if isinstance(e, DiarTurns)][-1]
+    assert (last.window.t0, last.window.t1) == (0.0, 13.0)
+    assert [(t.t0, t.speaker_id) for t in last.turns] == [(10.5, "S1")]
+    assert events[-1] == SessionEnded(reason="source_ended")
+
+
+def test_stop_skips_the_tail_window():
+    stop = threading.Event()
+
+    class StopsAt13(ListSource):
+        def frames(self):
+            for i, frame in enumerate(self._frames):
+                if i == 26:
+                    stop.set()
+                yield frame
+
+    diarizer = FakeDiarizer([])
+    start = StartMessage(session_id="s1", file="x.wav")
+    events = list(run_session(start, StopsAt13([LOUD] * 30), FakeTranscriber([]), now=ticking(0.0), stop=stop, diarizer=diarizer))
+    assert diarizer.calls == [10.0]
+    assert events[-1] == SessionEnded(reason="stopped")
