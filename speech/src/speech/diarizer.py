@@ -49,7 +49,11 @@ class PyannoteDiarizer:
         self.name = model
         self._torch = torch
         # Loads from the local Hugging Face cache; with HF_HUB_OFFLINE=1 no token is needed.
-        self._pipeline = Pipeline.from_pretrained(model)
+        pipeline = Pipeline.from_pretrained(model)
+        # Some pyannote versions return None on a failed load instead of raising.
+        if pipeline is None:
+            raise RuntimeError(f"could not load diarization model {model}; is it in the Hugging Face cache?")
+        self._pipeline = pipeline
         self._pipeline.to(torch.device(device))
 
     def diarize(self, audio: np.ndarray) -> list[LocalSpeaker]:

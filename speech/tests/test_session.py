@@ -132,3 +132,43 @@ def test_closing_the_generator_early_stops_the_source():
     assert isinstance(next(session), SessionStarted)
     session.close()
     assert source.stopped is True
+
+
+from speech.diarizer import FakeDiarizer, LocalSpeaker
+from speech.events import DiarTurns, SessionConfig, SpeakerNew
+
+
+def test_diarization_events_follow_the_frame_that_completed_the_step():
+    frames = [LOUD] * 20 + [QUIET] * 2  # 11 s
+    diarizer = FakeDiarizer([[LocalSpeaker("SPEAKER_00", np.array([1.0, 0.0], dtype=np.float32), [(0.0, 9.0)])]])
+    transcriber = FakeTranscriber([[Word(w="hi", t0=0.0, t1=0.5, p=1.0)]])
+    start = StartMessage(session_id="s1", file="x.wav")
+    events = list(run_session(start, ListSource(frames), transcriber, now=ticking(0.0), diarizer=diarizer))
+    assert events[0].models == {"asr": "fake", "diarization": "fake"}
+    kinds = [type(e).__name__ for e in events]
+    assert kinds.index("SpeakerNew") < kinds.index("DiarTurns")
+    turns = next(e for e in events if isinstance(e, DiarTurns))
+    assert (turns.window.t0, turns.window.t1) == (0.0, 10.0)
+    assert diarizer.calls == [10.0]
+
+
+def test_diarize_false_or_no_diarizer_means_no_speaker_events():
+    frames = [LOUD] * 22
+    start = StartMessage(session_id="s1", file="x.wav", config=SessionConfig(diarize=False))
+    diarizer = FakeDiarizer([])
+    events = list(run_session(start, ListSource(frames), FakeTranscriber([]), now=ticking(0.0), diarizer=diarizer))
+    assert diarizer.calls == [] and not any(isinstance(e, (DiarTurns, SpeakerNew)) for e in events)
+    assert "diarization" not in events[0].models
+    events = list(run_session(StartMessage(session_id="s1", file="x.wav"), ListSource(frames), FakeTranscriber([]), now=ticking(0.0)))
+    assert not any(isinstance(e, DiarTurns) for e in events)
+
+
+def test_health_carries_the_last_diarization_time():
+    frames = [LOUD] * 10 + [QUIET] + [LOUD] * 10 + [QUIET]  # chunks end at 5.5 s and 11 s; the window runs at 10 s
+    diarizer = FakeDiarizer([[]])
+    transcriber = FakeTranscriber([[Word(w="a", t0=0.0, t1=0.5, p=1.0)], [Word(w="b", t0=0.0, t1=0.5, p=1.0)]])
+    start = StartMessage(session_id="s1", file="x.wav")
+    events = list(run_session(start, ListSource(frames), transcriber, now=ticking(0.1), diarizer=diarizer))
+    healths = [e for e in events if isinstance(e, Health)]
+    assert healths[0].gpu_ms_diar == 0.0
+    assert healths[-1].gpu_ms_diar > 0.0

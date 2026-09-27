@@ -10,6 +10,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from speech.asr import Transcriber, WhisperTranscriber
+from speech.diarizer import DEFAULT_DIAR_MODEL, Diarizer, PyannoteDiarizer
 from speech.events import SessionEnded, StartMessage
 from speech.recorder import Recorder
 from speech.session import run_session
@@ -33,9 +34,13 @@ async def refuse(ws: WebSocket, message: str) -> None:
     await ws.close()
 
 
-def create_app(transcriber_factory: Callable[[], Transcriber], data_root: Path) -> FastAPI:
+def create_app(
+    transcriber_factory: Callable[[], Transcriber],
+    data_root: Path,
+    diarizer_factory: Callable[[], Diarizer] | None = None,
+) -> FastAPI:
     app = FastAPI()
-    state: dict[str, Transcriber | None] = {"transcriber": None}
+    state: dict = {"transcriber": None, "diarizer": None}
     lock = threading.Lock()
 
     def transcriber() -> Transcriber:
@@ -45,9 +50,18 @@ def create_app(transcriber_factory: Callable[[], Transcriber], data_root: Path) 
                 state["transcriber"] = transcriber_factory()
             return state["transcriber"]
 
+    def diarizer() -> Diarizer | None:
+        if diarizer_factory is None:
+            return None
+        # One pipeline for the process too: pyannote holds about 10 GB of GPU memory.
+        with lock:
+            if state["diarizer"] is None:
+                state["diarizer"] = diarizer_factory()
+            return state["diarizer"]
+
     @app.get("/healthz")
     def healthz() -> dict:
-        return {"status": "ok", "model_loaded": state["transcriber"] is not None}
+        return {"status": "ok", "model_loaded": state["transcriber"] is not None, "diarizer_loaded": state["diarizer"] is not None}
 
     @app.websocket("/sessions")
     async def sessions(ws: WebSocket) -> None:
@@ -70,7 +84,9 @@ def create_app(transcriber_factory: Callable[[], Transcriber], data_root: Path) 
 
         def work() -> None:
             try:
-                for event in run_session(start, source, transcriber(), recorder=recorder, stop=stop):
+                # Loaded here so a diarizer that fails to load ends this session with an error event.
+                diar = diarizer() if start.config.diarize else None
+                for event in run_session(start, source, transcriber(), recorder=recorder, stop=stop, diarizer=diar):
                     loop.call_soon_threadsafe(queue.put_nowait, event)
             except Exception as error:  # a model that fails to load is reported, never silent
                 loop.call_soon_threadsafe(queue.put_nowait, SessionEnded(reason="error", message=str(error)))
@@ -111,7 +127,12 @@ def main() -> None:
     import uvicorn
 
     model = os.environ.get("SPEECH_MODEL", "large-v3")
-    app = create_app(lambda: WhisperTranscriber(model=model), data_root=Path(os.environ.get("SPEECH_DATA", "data")))
+    diar_model = os.environ.get("SPEECH_DIAR_MODEL", DEFAULT_DIAR_MODEL)
+    app = create_app(
+        lambda: WhisperTranscriber(model=model),
+        data_root=Path(os.environ.get("SPEECH_DATA", "data")),
+        diarizer_factory=lambda: PyannoteDiarizer(model=diar_model),
+    )
     uvicorn.run(app, host=os.environ.get("SPEECH_HOST", "127.0.0.1"), port=int(os.environ.get("SPEECH_PORT", "8100")))
 
 
