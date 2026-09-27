@@ -25,10 +25,57 @@ export type Session = z.infer<typeof Session>;
 export const Segment = z.object({ id: z.number(), session_id: z.string(), t0: z.number(), t1: z.number(), text: z.string(), words: z.array(Word) });
 export type Segment = z.infer<typeof Segment>;
 
-export const Health = z.object({ t: z.number(), lag_s: z.number(), gpu_ms_asr: z.number(), buffer_s: z.number(), received_at: z.string() });
+export const Health = z.object({
+  t: z.number(),
+  lag_s: z.number(),
+  gpu_ms_asr: z.number(),
+  gpu_ms_diar: z.number(),
+  buffer_s: z.number(),
+  received_at: z.string(),
+});
 export type Health = z.infer<typeof Health>;
 
-export const Snapshot = z.object({ session: Session, segments: z.array(Segment), health: Health.nullable(), seq: z.number() });
+export const Turn = z.object({ t0: z.number(), t1: z.number(), speaker_id: z.string() });
+export type Turn = z.infer<typeof Turn>;
+
+// One local pyannote speaker of a window and how it resolved against the registry.
+export const Match = z.object({
+  local: z.string(),
+  speech_s: z.number(),
+  speaker_id: z.string().nullable(),
+  scores: z.record(z.string(), z.number()),
+  new: z.boolean(),
+});
+export type Match = z.infer<typeof Match>;
+
+export const DiarWindow = z.object({ t0: z.number(), t1: z.number() });
+export type DiarWindow = z.infer<typeof DiarWindow>;
+
+export const Speaker = z.object({
+  speaker_id: z.string(),
+  first_seen_t: z.number(),
+  last_seen_t: z.number(),
+  talk_s: z.number(),
+  merged_into: z.string().nullable(),
+});
+export type Speaker = z.infer<typeof Speaker>;
+
+export const WindowRecord = z.object({ id: z.number(), t0: z.number(), t1: z.number(), gpu_ms: z.number(), matches: z.array(Match) });
+export type WindowRecord = z.infer<typeof WindowRecord>;
+
+export const SpeakerDetail = z.object({ speaker: Speaker, windows: z.array(WindowRecord) });
+export type SpeakerDetail = z.infer<typeof SpeakerDetail>;
+
+export const TurnsUpdate = z.object({ window: DiarWindow, turns: z.array(Turn) });
+export type TurnsUpdate = z.infer<typeof TurnsUpdate>;
+
+export const Snapshot = z.object({
+  session: Session,
+  segments: z.array(Segment),
+  health: Health.nullable(),
+  speakers: z.array(Speaker),
+  seq: z.number(),
+});
 export type Snapshot = z.infer<typeof Snapshot>;
 
 export const LiveEvent = z.discriminatedUnion("type", [
@@ -36,5 +83,8 @@ export const LiveEvent = z.discriminatedUnion("type", [
   z.object({ seq: z.number(), type: z.literal("segment"), data: Segment }),
   z.object({ seq: z.number(), type: z.literal("health"), data: Health }),
   z.object({ seq: z.number(), type: z.literal("session"), data: Session }),
+  z.object({ seq: z.number(), type: z.literal("segment.updated"), data: Segment }),
+  z.object({ seq: z.number(), type: z.literal("turns"), data: TurnsUpdate }),
+  z.object({ seq: z.number(), type: z.literal("speaker"), data: Speaker }),
 ]);
 export type LiveEvent = z.infer<typeof LiveEvent>;

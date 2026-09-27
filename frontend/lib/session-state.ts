@@ -1,4 +1,4 @@
-import type { Health, LiveEvent, Segment, Session, Snapshot } from "./api/schemas";
+import type { Health, LiveEvent, Segment, Session, Snapshot, Speaker, TurnsUpdate } from "./api/schemas";
 
 export type Connection = "connecting" | "open" | "closed";
 
@@ -6,12 +6,24 @@ export interface SessionState {
   session: Session;
   segments: Segment[];
   health: Health | null;
+  speakers: Speaker[];
+  revisions: Record<number, number>;
+  lastTurns: TurnsUpdate | null;
   seq: number;
   connection: Connection;
 }
 
 export function initialState(snapshot: Snapshot): SessionState {
-  return { session: snapshot.session, segments: snapshot.segments, health: snapshot.health, seq: snapshot.seq, connection: "connecting" };
+  return {
+    session: snapshot.session,
+    segments: snapshot.segments,
+    health: snapshot.health,
+    speakers: snapshot.speakers,
+    revisions: {},
+    lastTurns: null,
+    seq: snapshot.seq,
+    connection: "connecting",
+  };
 }
 
 function upsert(segments: Segment[], segment: Segment): Segment[] {
@@ -21,6 +33,11 @@ function upsert(segments: Segment[], segment: Segment): Segment[] {
   return [...without.slice(0, at), segment, ...without.slice(at)];
 }
 
+function upsertSpeaker(speakers: Speaker[], speaker: Speaker): Speaker[] {
+  const next = [...speakers.filter((s) => s.speaker_id !== speaker.speaker_id), speaker];
+  return next.sort((a, b) => a.first_seen_t - b.first_seen_t || a.speaker_id.localeCompare(b.speaker_id));
+}
+
 export function applyEvent(state: SessionState, event: LiveEvent): SessionState {
   const seq = Math.max(state.seq, event.seq);
   switch (event.type) {
@@ -28,6 +45,12 @@ export function applyEvent(state: SessionState, event: LiveEvent): SessionState 
       return { ...initialState(event.data), seq: Math.max(seq, event.data.seq), connection: state.connection };
     case "segment":
       return { ...state, seq, segments: upsert(state.segments, event.data) };
+    case "segment.updated":
+      return { ...state, seq, segments: upsert(state.segments, event.data), revisions: { ...state.revisions, [event.data.id]: event.seq } };
+    case "speaker":
+      return { ...state, seq, speakers: upsertSpeaker(state.speakers, event.data) };
+    case "turns":
+      return { ...state, seq, lastTurns: event.data };
     case "health":
       return { ...state, seq, health: event.data };
     case "session":
@@ -37,4 +60,29 @@ export function applyEvent(state: SessionState, event: LiveEvent): SessionState 
 
 export function setConnection(state: SessionState, connection: Connection): SessionState {
   return { ...state, connection };
+}
+
+// A merge cycle in bad data must not hang the render.
+const MAX_HOPS = 32;
+
+export function resolveSpeaker(speakers: Speaker[], id: string | null): string | null {
+  let current = id;
+  for (let hop = 0; current !== null && hop < MAX_HOPS; hop++) {
+    const into = speakers.find((s) => s.speaker_id === current)?.merged_into ?? null;
+    if (into === null) return current;
+    current = into;
+  }
+  return current;
+}
+
+export function activeSpeakers(state: SessionState, withinS = 10): Set<string> {
+  const active = new Set<string>();
+  const last = state.lastTurns;
+  if (!last) return active;
+  for (const turn of last.turns) {
+    if (turn.t1 < last.window.t1 - withinS) continue;
+    const id = resolveSpeaker(state.speakers, turn.speaker_id);
+    if (id !== null) active.add(id);
+  }
+  return active;
 }
