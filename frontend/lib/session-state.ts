@@ -38,6 +38,22 @@ function upsertSpeaker(speakers: Speaker[], speaker: Speaker): Speaker[] {
   return next.sort((a, b) => a.first_seen_t - b.first_seen_t || a.speaker_id.localeCompare(b.speaker_id));
 }
 
+/** True when a word someone was already shown saying now reads as someone else; a first label or a merge rename is not a relabel. */
+function relabelled(speakers: Speaker[], before: Segment | undefined, after: Segment): boolean {
+  if (!before) return false;
+  const resolve = speakerResolver(speakers);
+  return before.words.some((word, i) => {
+    const was = resolve(word.speaker_id);
+    return was !== null && was !== resolve(after.words[i]?.speaker_id ?? null);
+  });
+}
+
+function applyUpdate(state: SessionState, segment: Segment, seq: number): SessionState {
+  const flash = relabelled(state.speakers, state.segments.find((s) => s.id === segment.id), segment);
+  const revisions = flash ? { ...state.revisions, [segment.id]: seq } : state.revisions;
+  return { ...state, seq, segments: upsert(state.segments, segment), revisions };
+}
+
 export function applyEvent(state: SessionState, event: LiveEvent): SessionState {
   const seq = Math.max(state.seq, event.seq);
   switch (event.type) {
@@ -46,7 +62,7 @@ export function applyEvent(state: SessionState, event: LiveEvent): SessionState 
     case "segment":
       return { ...state, seq, segments: upsert(state.segments, event.data) };
     case "segment.updated":
-      return { ...state, seq, segments: upsert(state.segments, event.data), revisions: { ...state.revisions, [event.data.id]: event.seq } };
+      return applyUpdate(state, event.data, event.seq);
     case "speaker":
       return { ...state, seq, speakers: upsertSpeaker(state.speakers, event.data) };
     case "turns":
