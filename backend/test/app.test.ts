@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 
 import request from "supertest";
@@ -9,7 +10,9 @@ import { closePool, getPool } from "../src/db";
 import { fakeSpeech } from "../src/ingest/__fakes__/fake-speech";
 import { createSessionRunner } from "../src/ingest/session-runner";
 import { createHub } from "../src/realtime/hub";
+import * as diarization from "../src/repositories/diarization";
 import * as sessions from "../src/repositories/sessions";
+import * as speakers from "../src/repositories/speakers";
 import { readSse } from "./sse";
 
 const URL = "https://www.youtube.com/watch?v=QB5BNdBFujE";
@@ -78,6 +81,7 @@ test("a session lives: create, snapshot, transcript, events with stale Last-Even
   expect(snapshot.body.session.status).toBe("live");
   expect(snapshot.body.segments.map((s: { t0: number }) => s.t0)).toEqual([0, 5, 10, 15]);
   expect(snapshot.body.seq).toBe(5);
+  expect(snapshot.body.speakers).toEqual([]);
 
   const transcript = await request(app).get(`/sessions/${id}/transcript?from=4&to=11`).set(auth);
   expect(transcript.body.map((s: { t0: number }) => s.t0)).toEqual([5, 10]);
@@ -116,4 +120,25 @@ test("an SSE client that disconnects is unsubscribed", async () => {
   const second = await readSse(server, `/sessions/${row.id}/events`, 1);
   expect(second[0]?.type).toBe("snapshot");
   expect(second[0]?.type === "snapshot" ? second[0].data.health : null).toEqual(health);
+});
+
+test("GET /sessions/:id/speakers/:sid answers the speaker and its windows, 404 otherwise", async () => {
+  const row = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  await speakers.upsert(getPool(), row.id, { speakerId: "S1", firstSeenT: 0, lastSeenT: 5, talkS: 5 });
+  const match = (id: string) => ({ local: `L${id}`, speech_s: 5, speaker_id: id, scores: {}, new: false });
+  await diarization.insertWindow(getPool(), row.id, { t0: 0, t1: 10, gpuMs: 100, matches: [match("S1")], turns: [{ t0: 0, t1: 5, speaker_id: "S1" }] });
+  await diarization.insertWindow(getPool(), row.id, { t0: 10, t1: 20, gpuMs: 100, matches: [match("S2")], turns: [{ t0: 10, t1: 15, speaker_id: "S2" }] });
+
+  const found = await request(app).get(`/sessions/${row.id}/speakers/S1`).set(auth);
+  expect(found.status).toBe(200);
+  expect(found.body.speaker.speaker_id).toBe("S1");
+  expect(found.body.windows).toHaveLength(1);
+
+  const unknownSpeaker = await request(app).get(`/sessions/${row.id}/speakers/S9`).set(auth);
+  expect(unknownSpeaker.status).toBe(404);
+  expect(unknownSpeaker.body).toEqual({ error: "speaker not found" });
+
+  const unknownSession = await request(app).get(`/sessions/${randomUUID()}/speakers/S1`).set(auth);
+  expect(unknownSession.status).toBe(404);
+  expect(unknownSession.body).toEqual({ error: "session not found" });
 });

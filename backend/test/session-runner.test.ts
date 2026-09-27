@@ -8,6 +8,7 @@ import { createHub } from "../src/realtime/hub";
 import * as events from "../src/repositories/events";
 import * as segments from "../src/repositories/segments";
 import * as sessions from "../src/repositories/sessions";
+import * as speakersRepo from "../src/repositories/speakers";
 import { inRollback } from "./db";
 
 afterAll(closePool);
@@ -174,5 +175,79 @@ test("concurrent starts share one link", async () => {
 
     expect(speech.starts).toHaveLength(1);
     expect(runner.live()).toEqual([created.id]);
+  });
+});
+
+const words = (...ws: [string, number, number][]) => ws.map(([w, t0, t1]) => ({ w, t0, t1, p: 0.9 }));
+const diar = (t0: number, t1: number, turns: [number, number, string][], matches: string[] = []): SpeechEvent => ({
+  type: "diar.turns",
+  window: { t0, t1 },
+  turns: turns.map(([a, b, speaker_id]) => ({ t0: a, t1: b, speaker_id })),
+  matches: matches.map((id) => ({ local: `L${id}`, speech_s: 5, speaker_id: id, scores: {}, new: false })),
+  gpu_ms: 1500,
+});
+
+test("a window that arrives after a segment re-assigns it and publishes segment.updated", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const seen: LiveEvent[] = [];
+    const speech = fakeSpeech([
+      started,
+      { type: "asr.segment", t0: 1, t1: 3, text: "hello there", words: words(["hello", 1, 2], ["there", 2, 3]) },
+      { type: "speaker.new", speaker_id: "S1", first_seen_t: 0.5 },
+      diar(0, 10, [[0.5, 2, "S1"]], ["S1"]),
+    ], { closeAfter: false });
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    hub.subscribe(created.id, (e) => seen.push(e));
+    await runner.start(created.id);
+    await speech.done;
+
+    expect(seen.map((e) => e.type)).toEqual(["session", "segment", "speaker", "segment.updated", "speaker", "turns"]);
+    const [stored] = await segments.list(tx, created.id, {});
+    expect(stored?.words.map((w) => w.speaker_id)).toEqual(["S1", null]);
+    expect(await speakersRepo.get(tx, created.id, "S1")).toMatchObject({ first_seen_t: 0.5, last_seen_t: 2, talk_s: 1.5 });
+    const turnsEvent = seen.at(-1);
+    expect(turnsEvent?.type === "turns" && turnsEvent.data.turns).toEqual([{ t0: 0.5, t1: 2, speaker_id: "S1" }]);
+  });
+});
+
+test("a segment arriving after a window is labelled on insert", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([
+      started,
+      { type: "speaker.new", speaker_id: "S1", first_seen_t: 0 },
+      diar(0, 10, [[0, 10, "S1"]], ["S1"]),
+      { type: "asr.segment", t0: 4, t1: 5, text: "late", words: words(["late", 4, 5]) },
+    ], { closeAfter: false });
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await runner.start(created.id);
+    await speech.done;
+    const [stored] = await segments.list(tx, created.id, {});
+    expect(stored?.words[0]?.speaker_id).toBe("S1");
+  });
+});
+
+test("speaker.merged marks the row and later assignments use the survivor", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([
+      started,
+      { type: "speaker.new", speaker_id: "S1", first_seen_t: 0 },
+      { type: "speaker.new", speaker_id: "S2", first_seen_t: 5 },
+      diar(0, 10, [[0, 5, "S1"], [5, 10, "S2"]], ["S1", "S2"]),
+      { type: "speaker.merged", speaker_id: "S2", into: "S1", score: 0.8 },
+      { type: "asr.segment", t0: 6, t1: 7, text: "after", words: words(["after", 6, 7]) },
+    ], { closeAfter: false });
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await runner.start(created.id);
+    await speech.done;
+    expect((await speakersRepo.get(tx, created.id, "S2"))?.merged_into).toBe("S1");
+    expect((await speakersRepo.get(tx, created.id, "S1"))?.talk_s).toBe(10);
+    const [stored] = await segments.list(tx, created.id, {});
+    expect(stored?.words[0]?.speaker_id).toBe("S1");
   });
 });

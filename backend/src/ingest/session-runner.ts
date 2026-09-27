@@ -6,6 +6,7 @@ import type { Hub } from "../realtime/hub";
 import * as events from "../repositories/events";
 import * as segments from "../repositories/segments";
 import * as sessions from "../repositories/sessions";
+import { createSpeakerTracker, type SpeakerTracker } from "./speaker-tracker";
 import type { SpeechConnector, SpeechLink } from "./speech-client";
 
 const log = childLogger({ module: "session-runner" });
@@ -22,11 +23,13 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
   const links = new Map<string, SpeechLink>();
   const seqs = new Map<string, number>();
   const pending = new Map<string, Promise<Session>>();
+  const trackers = new Map<string, SpeakerTracker>();
 
   const publishSession = (session: Session) => hub.publish(session.id, { type: "session", data: session });
 
   const release = (sessionId: string): boolean => {
     seqs.delete(sessionId);
+    trackers.delete(sessionId);
     return links.delete(sessionId);
   };
 
@@ -45,7 +48,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         return;
       }
       case "asr.segment": {
-        const words = event.words.map((w) => ({ ...w, speaker_id: null }));
+        const words = trackers.get(sessionId)?.assign(event.words) ?? event.words.map((w) => ({ ...w, speaker_id: null }));
         const stored = await segments.insert(db, sessionId, { t0: event.t0, t1: event.t1, text: event.text, words });
         hub.publish(sessionId, { type: "segment", data: stored });
         return;
@@ -55,10 +58,14 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         hub.publish(sessionId, { type: "health", data: { ...rest, received_at: new Date().toISOString() } });
         return;
       }
-      // Task 7 turns these into speaker labels; until then they are only stored.
       case "diar.turns":
+        await trackers.get(sessionId)?.onTurns(event);
+        return;
       case "speaker.new":
+        await trackers.get(sessionId)?.onNew(event);
+        return;
       case "speaker.merged":
+        await trackers.get(sessionId)?.onMerged(event);
         return;
       case "session.ended": {
         release(sessionId);
@@ -92,6 +99,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
     };
     // Numbering continues from storage so a restarted backend never reuses a stored seq.
     seqs.set(sessionId, await events.maxSeq(db, sessionId));
+    trackers.set(sessionId, createSpeakerTracker({ db, hub, sessionId }));
     try {
       const link = await connect(start, {
         onEvent: (event) => handle(sessionId, event),
@@ -100,6 +108,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
       links.set(sessionId, link);
     } catch (error) {
       seqs.delete(sessionId);
+      trackers.delete(sessionId);
       publishSession(await sessions.setStatus(db, sessionId, "degraded"));
       throw error;
     }
