@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { formatT } from "@/lib/format";
-import { activeSpeakers, type SessionState } from "@/lib/session-state";
+import { activeSpeakers, type SessionState, speakersHeading } from "@/lib/session-state";
 import { speakerColor } from "@/lib/speaker-color";
 
 import { SpeakerDetailView } from "./speaker-detail";
@@ -15,7 +15,7 @@ export function SpeakersPanel({ state }: { state: SessionState }) {
 
   return (
     <section aria-label="Speakers">
-      <h2 className="sticky top-0 z-10 border-b border-line bg-bg px-3 py-1 text-ink-faint">speakers {state.speakers.length || ""}</h2>
+      <h2 className="sticky top-0 z-10 border-b border-line bg-bg px-3 py-1 text-ink-faint">{speakersHeading(state.speakers)}</h2>
       {state.speakers.length === 0 ? (
         <p className="px-3 py-2 text-ink-dim">No speakers yet. The first window closes 10 s in.</p>
       ) : (

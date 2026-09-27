@@ -97,6 +97,13 @@ export function speakerResolver(speakers: Speaker[]): (id: string | null) => str
   return (id) => (id === null ? null : (resolved.get(id) ?? id));
 }
 
+export function speakersHeading(speakers: Speaker[]): string {
+  if (speakers.length === 0) return "speakers";
+  const merged = speakers.filter((s) => s.merged_into !== null).length;
+  const distinct = speakers.length - merged;
+  return merged ? `speakers ${distinct} (+${merged} merged)` : `speakers ${distinct}`;
+}
+
 export function activeSpeakers(state: SessionState, withinS = 10): Set<string> {
   const active = new Set<string>();
   const last = state.lastTurns;

@@ -53,7 +53,7 @@ test("a snapshot event replaces everything but the connection", () => {
 });
 
 import type { Speaker } from "./api/schemas";
-import { activeSpeakers, resolveSpeaker, speakerResolver } from "./session-state";
+import { activeSpeakers, resolveSpeaker, speakerResolver, speakersHeading } from "./session-state";
 
 const spk = (speaker_id: string, first_seen_t: number, merged_into: string | null = null): Speaker => ({
   speaker_id, first_seen_t, last_seen_t: first_seen_t, talk_s: 0, merged_into,
@@ -125,4 +125,10 @@ test("speakerResolver resolves every id once, like resolveSpeaker", () => {
   const speakers = [spk("S1", 0), spk("S2", 1, "S1"), spk("S3", 2, "S2")];
   const resolve = speakerResolver(speakers);
   expect([resolve("S3"), resolve("S2"), resolve("S1"), resolve("S9"), resolve(null)]).toEqual(["S1", "S1", "S1", "S9", null]);
+});
+
+test("speakersHeading counts distinct speakers and notes merges", () => {
+  expect(speakersHeading([])).toBe("speakers");
+  expect(speakersHeading([spk("S1", 0), spk("S2", 1)])).toBe("speakers 2");
+  expect(speakersHeading([spk("S1", 0), spk("S2", 1, "S1"), spk("S3", 2)])).toBe("speakers 2 (+1 merged)");
 });
