@@ -1,5 +1,5 @@
 import type { Segment, Speaker } from "./api/schemas";
-import { resolveSpeaker } from "./session-state";
+import { speakerResolver } from "./session-state";
 
 export interface Line {
   key: string;
@@ -12,6 +12,7 @@ export interface Line {
 
 /** One line per run of words by the same speaker, after merges, so a merge recolours history too. */
 export function toLines(segments: Segment[], speakers: Speaker[], revisions: Record<number, number>): Line[] {
+  const resolve = speakerResolver(speakers);
   return segments.flatMap((segment) => {
     const revision = revisions[segment.id] ?? 0;
     if (segment.words.length === 0) {
@@ -19,7 +20,7 @@ export function toLines(segments: Segment[], speakers: Speaker[], revisions: Rec
     }
     const lines: Line[] = [];
     for (const word of segment.words) {
-      const speakerId = resolveSpeaker(speakers, word.speaker_id);
+      const speakerId = resolve(word.speaker_id);
       const last = lines.at(-1);
       if (last && last.speakerId === speakerId) {
         last.text = `${last.text} ${word.w}`;

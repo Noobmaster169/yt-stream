@@ -75,6 +75,12 @@ export function resolveSpeaker(speakers: Speaker[], id: string | null): string |
   return current;
 }
 
+/** Resolves each known id once, so a render that labels every word does not walk the list per word. */
+export function speakerResolver(speakers: Speaker[]): (id: string | null) => string | null {
+  const resolved = new Map(speakers.map((s) => [s.speaker_id, resolveSpeaker(speakers, s.speaker_id)]));
+  return (id) => (id === null ? null : (resolved.get(id) ?? id));
+}
+
 export function activeSpeakers(state: SessionState, withinS = 10): Set<string> {
   const active = new Set<string>();
   const last = state.lastTurns;
