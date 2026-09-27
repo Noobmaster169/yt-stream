@@ -5,7 +5,7 @@ import { createHub } from "../src/realtime/hub";
 
 const health = (t: number) => ({
   type: "health" as const,
-  data: { t, lag_s: 0, gpu_ms_asr: 0, buffer_s: 0, received_at: "2026-09-23T00:00:00.000Z" },
+  data: { t, lag_s: 0, gpu_ms_asr: 0, gpu_ms_diar: 0, buffer_s: 0, received_at: "2026-09-23T00:00:00.000Z" },
 });
 
 test("publish numbers events per session and delivers to subscribers", () => {

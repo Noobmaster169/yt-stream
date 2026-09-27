@@ -111,7 +111,7 @@ test("an SSE client that disconnects is unsubscribed", async () => {
   const first = await readSse(server, `/sessions/${row.id}/events`, 1);
   expect(first[0]?.type).toBe("snapshot");
   await new Promise((resolve) => setTimeout(resolve, 50));
-  const health = { t: 1, lag_s: 0.5, gpu_ms_asr: 100, buffer_s: 2, received_at: "2026-09-23T10:00:00.000Z" };
+  const health = { t: 1, lag_s: 0.5, gpu_ms_asr: 100, gpu_ms_diar: 0, buffer_s: 2, received_at: "2026-09-23T10:00:00.000Z" };
   expect(() => hub.publish(row.id, { type: "health", data: health })).not.toThrow();
   const second = await readSse(server, `/sessions/${row.id}/events`, 1);
   expect(second[0]?.type).toBe("snapshot");

@@ -55,6 +55,11 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         hub.publish(sessionId, { type: "health", data: { ...rest, received_at: new Date().toISOString() } });
         return;
       }
+      // Task 7 turns these into speaker labels; until then they are only stored.
+      case "diar.turns":
+      case "speaker.new":
+      case "speaker.merged":
+        return;
       case "session.ended": {
         release(sessionId);
         if (event.reason === "error") {

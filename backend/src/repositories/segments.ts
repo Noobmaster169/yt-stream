@@ -1,5 +1,6 @@
 import { Segment, type Word } from "../contracts";
 import type { Queryable } from "../db";
+import { TerminalError } from "../lib/errors";
 
 interface Row {
   id: string;
@@ -50,4 +51,18 @@ export async function latest(db: Queryable, sessionId: string, n: number): Promi
     [sessionId, n],
   );
   return rows.map(toSegment);
+}
+
+export async function overlapping(db: Queryable, sessionId: string, from: number, to: number): Promise<Segment[]> {
+  const { rows } = await db.query<Row>(
+    `select ${COLUMNS} from segments where session_id = $1 and t1 > $2 and t0 < $3 order by t0 asc`,
+    [sessionId, from, to],
+  );
+  return rows.map(toSegment);
+}
+
+export async function updateWords(db: Queryable, id: number, words: Word[]): Promise<Segment> {
+  const { rows } = await db.query<Row>(`update segments set words = $2 where id = $1 returning ${COLUMNS}`, [id, JSON.stringify(words)]);
+  if (!rows[0]) throw new TerminalError(`segment ${id} not found`);
+  return toSegment(rows[0]);
 }
