@@ -47,6 +47,8 @@ Screenshots: `phase2-t2min*.png` and `phase2-t10min*.png` under `.superpowers/sd
     pass healed S13; S12 stays apart at 0.61, below the 0.75 merge threshold.
   - S14 to S16 (t 500 on): a new segment with new voices.
 - Relabels: lines flashed during a 40 s watch at minute 10 as later windows corrected them.
+  That was measured before the final fix wave, when every `segment.updated` flashed; after it only
+  lines whose resolved speaker changes flash, not first labels or merge renames.
 - Reload: the page came back with all 16 speakers and their colours from the snapshot.
 - Surprise: within-window splits are the main source of extra speakers once a segment is under way.
   Letting a local whose best entry is taken fall back to that entry when it scores above the merge

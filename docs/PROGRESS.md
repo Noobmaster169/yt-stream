@@ -38,6 +38,8 @@ Anything found outside the current phase's scope is written here, not built.
   local stack holds that port.
 - Speaker history (timeline, talk totals) lives in the backend process only, which is fine
   while sessions are never resumed after a restart.
+- The speaker palette cycles every 8 ids, so S1 and S9 share a colour; the id label still tells
+  them apart.
 - Within-window splits create extra speakers: when pyannote gives one voice two local speakers,
   the one-to-one rule makes the weaker one new even above the match threshold (S12 at 0.614,
   S13 at 0.831 in the phase 2 walk). Consider letting it fall back to the taken entry above the
