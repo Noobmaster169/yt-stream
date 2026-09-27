@@ -8,6 +8,7 @@ import { childLogger } from "./lib/logger";
 import type { Hub } from "./realtime/hub";
 import { eventsRouter } from "./routes/events.routes";
 import { sessionsRouter } from "./routes/sessions.routes";
+import { speakersRouter } from "./routes/speakers.routes";
 
 const log = childLogger({ module: "api" });
 
@@ -34,6 +35,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.use(requireCaller);
   app.use("/sessions", sessionsRouter(deps));
   app.use("/sessions", eventsRouter(deps));
+  app.use("/sessions", speakersRouter(deps));
 
   app.use(
     // Four parameters are what make Express treat this as an error handler.

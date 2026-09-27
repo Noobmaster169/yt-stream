@@ -12,6 +12,13 @@ third stack on the box, next to yt-engine and retina; nothing here collides with
 | speech | host process, diarize conda env, GPU (`run-speech.sh`) | `172.17.0.1:8100`, the docker bridge only |
 | ngrok | `run-ngrok.sh`, its own account and config | outbound only |
 
+`run-speech.sh` exports `SPEECH_DIAR_MODEL` and `HF_HUB_OFFLINE=1`; the gated pyannote
+model is already in this user's Hugging Face cache, so it loads with no token. `HF_HUB_OFFLINE=1`
+also makes faster-whisper load only from the cache, which is fine because `large-v3` is
+cached on the box too, but a fresh box needs both models downloaded once (with `HF_TOKEN`
+set for the gated one). GPU memory with both models loaded is about 14 GB of 24, pyannote
+peaking around 10 GB next to about 4 GB for Whisper.
+
 Directories: `~/projects/yt-stream` is the git clone (code); `~/yt-stream` is the
 running stack (compose, `.env`, `ngrok.yml`, runner scripts, `data/`, logs).
 

@@ -12,6 +12,9 @@ export SPEECH_HOST="${SPEECH_HOST:-172.17.0.1}"
 export SPEECH_PORT="${SPEECH_PORT:-8100}"
 export SPEECH_DATA="${SPEECH_DATA:-$HOME/yt-stream/data}"
 export SPEECH_MODEL="${SPEECH_MODEL:-large-v3}"
+export SPEECH_DIAR_MODEL="${SPEECH_DIAR_MODEL:-pyannote/speaker-diarization-community-1}"
+# The pyannote model is gated; it is in this user's Hugging Face cache, so load it offline and need no token.
+export HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"
 mkdir -p "$SPEECH_DATA"
 
 while true; do

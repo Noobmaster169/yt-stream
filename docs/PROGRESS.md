@@ -1,12 +1,12 @@
 # Progress
 
-Current phase: **2, speakers**. Phase 1 is done (`docs/phases/phase-01-thinnest-slice.md`).
+Current phase: **3, claims**. Phases 1 and 2 are done (`docs/phases/`).
 
 ## Phases
 
 1. Thinnest slice: ASR only, transcript under the video. Done 2026-09-23.
-2. Speakers: windowed diarization, registry, turns, speakers panel. Current, not started.
-3. Claims: extraction, evidence check, claims feed, audit drawer. Not started.
+2. Speakers: windowed diarization, registry, turns, speakers panel. Done 2026-09-27.
+3. Claims: extraction, evidence check, claims feed, audit drawer. Current, not started.
 4. Names and polish: naming, merges, topics, delay slider, status bar. Not started.
 5. Replay and deploy: file input, compare page, compose on the box. Not started.
 
@@ -29,3 +29,23 @@ Anything found outside the current phase's scope is written here, not built.
   the speech tests over when upgrading.
 - Speech logs an unhandled `WebSocketDisconnect` traceback on stop, when it sends
   `session.ended` after the backend has closed the socket; catch it.
+- Names, roles and confidence columns come in phase 4.
+- Overlapping speech is flattened by pyannote's exclusive view, so each word has one speaker by design.
+- Nothing reads the `turns` table yet; it is audit data for the phase 3 drawer.
+- A diarizer exception ends the whole session with an error, and ASR stops with it. Decide
+  whether a failed window should be skipped instead, which needs a warning event.
+- Backend tests default to Postgres on 5434. `TEST_PG_PORT` overrides it for when another
+  local stack holds that port.
+- Speaker history (timeline, talk totals) lives in the backend process only, which is fine
+  while sessions are never resumed after a restart.
+- The speaker palette cycles every 8 ids, so S1 and S9 share a colour; the id label still tells
+  them apart.
+- Within-window splits create extra speakers: when pyannote gives one voice two local speakers,
+  the one-to-one rule makes the weaker one new even above the match threshold (S12 at 0.614,
+  S13 at 0.831 in the phase 2 walk). Consider letting it fall back to the taken entry above the
+  merge threshold.
+- Production speech still runs phase 1 code until this branch is pushed to `main`; the push
+  restarts it with diarization on and about 16 GB of GPU memory in use.
+- The relabel flash compares stored speakers, not displayed ones: a word with no speaker is drawn
+  in its neighbour's colour, and when a later window gives it another speaker its colour changes
+  without a flash. Compare the folded, resolved ids of the segment before and after instead.

@@ -23,7 +23,7 @@ test("Session mirrors the backend contract", () => {
 
 test("Snapshot and LiveEvent parse a segment", () => {
   const segment = { id: 1, session_id: session.id, t0: 0, t1: 1, text: "hi", words: [{ w: "hi", t0: 0, t1: 1, p: 0.9, speaker_id: null }] };
-  expect(Snapshot.parse({ session, segments: [segment], health: null, seq: 0 }).segments).toHaveLength(1);
+  expect(Snapshot.parse({ session, segments: [segment], health: null, speakers: [], seq: 0 }).segments).toHaveLength(1);
   const event = LiveEvent.parse({ seq: 2, type: "segment", data: segment });
   expect(event.type === "segment" && event.data.text).toBe("hi");
 });

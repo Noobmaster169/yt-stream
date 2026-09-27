@@ -2,6 +2,7 @@ import type { Session, Snapshot } from "../contracts";
 import type { Queryable } from "../db";
 import type { Hub } from "../realtime/hub";
 import * as segments from "../repositories/segments";
+import * as speakers from "../repositories/speakers";
 
 const SNAPSHOT_SEGMENTS = 200;
 
@@ -15,6 +16,7 @@ export async function buildSnapshot(db: Queryable, hub: Hub, session: Session): 
     session: latestSession?.type === "session" ? latestSession.data : session,
     segments: await segments.latest(db, session.id, SNAPSHOT_SEGMENTS),
     health: latestHealth?.type === "health" ? latestHealth.data : null,
+    speakers: await speakers.list(db, session.id),
     seq,
   };
 }

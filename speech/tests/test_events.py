@@ -1,7 +1,21 @@
 import pytest
 from pydantic import ValidationError
 
-from speech.events import AsrSegment, Health, SessionConfig, SessionEnded, StartMessage, Word, parse_event
+from speech.events import (
+    AsrSegment,
+    DiarTurns,
+    DiarWindow,
+    Health,
+    Match,
+    SessionConfig,
+    SessionEnded,
+    SpeakerMerged,
+    SpeakerNew,
+    StartMessage,
+    Turn,
+    Word,
+    parse_event,
+)
 
 
 def test_start_message_needs_exactly_one_source():
@@ -42,3 +56,35 @@ def test_start_message_rejects_an_unsafe_session_id():
         with pytest.raises(ValidationError):
             StartMessage(session_id=unsafe, url="u")
     StartMessage(session_id="3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c", url="u")
+
+
+def test_session_config_has_diarization_defaults():
+    config = SessionConfig()
+    assert (config.diarize, config.diar_window_s, config.diar_step_s) == (True, 60.0, 10.0)
+    assert (config.match_threshold, config.merge_threshold, config.merge_every_s, config.min_speech_s) == (0.6, 0.75, 120.0, 1.5)
+
+
+def test_diar_turns_round_trips_on_the_wire():
+    event = DiarTurns(
+        window=DiarWindow(t0=0.0, t1=60.0),
+        turns=[Turn(t0=1.0, t1=4.2, speaker_id="S1")],
+        matches=[Match(local="SPEAKER_00", speech_s=24.9, speaker_id="S1", scores={"S1": 0.98})],
+        gpu_ms=1612.3,
+    )
+    text = event.model_dump_json()
+    assert '"type":"diar.turns"' in text and '"new":false' in text
+    assert parse_event(text) == event
+
+
+def test_speaker_events_round_trip():
+    for event in (SpeakerNew(speaker_id="S3", first_seen_t=31.2), SpeakerMerged(speaker_id="S5", into="S2", score=0.81)):
+        assert parse_event(event.model_dump_json()) == event
+
+
+def test_health_defaults_gpu_ms_diar_to_zero():
+    assert Health(t=1.0, lag_s=0.0, gpu_ms_asr=1.0, buffer_s=0.0).gpu_ms_diar == 0.0
+
+
+def test_a_skipped_local_has_no_speaker():
+    match = Match(local="SPEAKER_02", speech_s=0.4, speaker_id=None, scores={})
+    assert parse_event(DiarTurns(window=DiarWindow(t0=0, t1=10), turns=[], matches=[match], gpu_ms=1).model_dump_json()).matches[0].speaker_id is None

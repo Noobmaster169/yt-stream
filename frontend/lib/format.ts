@@ -13,3 +13,9 @@ export function wallTime(startedAt: string | null, t: number): string | null {
   if (!startedAt) return null;
   return new Date(new Date(startedAt).getTime() + t * 1000).toLocaleTimeString([], { hour12: false });
 }
+
+/** A hub id like pyannote/speaker-diarization-3.1 reads as its last part in a dense bar. Null when absent. */
+export function shortModel(name: string | undefined): string | null {
+  if (!name) return null;
+  return name.slice(name.lastIndexOf("/") + 1) || name;
+}

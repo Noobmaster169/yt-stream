@@ -30,6 +30,8 @@ cd frontend && pnpm install && pnpm dev
 
 Tests: `pytest` in `speech/`, `pnpm test` in `backend/` (needs the compose Postgres), `pnpm test` in `frontend/`.
 
+Speech needs the pyannote diarization model cached in Hugging Face's local cache; see `speech/README.md`.
+
 Progress and the current phase: `docs/PROGRESS.md`.
 
 Deployment on the Monash box, the public URL and the Vercel settings: `deploy/README.md`.
