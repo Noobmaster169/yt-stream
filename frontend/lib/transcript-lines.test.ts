@@ -13,9 +13,23 @@ test("a segment splits into runs of the same resolved speaker", () => {
   const lines = toLines([segment(1, [w("a", 0, "S1"), w("b", 1, "S2"), w("c", 2, "S3"), w("d", 3, null)])], [merged], { 1: 5 });
   expect(lines.map((l) => [l.key, l.speakerId, l.text, l.t0, l.revision])).toEqual([
     ["1:0", "S1", "a b", 0, 5],
-    ["1:1", "S3", "c", 2, 5],
-    ["1:2", null, "d", 3, 5],
+    ["1:1", "S3", "c d", 2, 5],
   ]);
+});
+
+test("an unlabelled word joins the run before it instead of splitting a sentence", () => {
+  const lines = toLines([segment(1, [w("so", 0, "S1"), w("um", 1, null), w("yes", 2, "S1"), w("ok", 3, "S2")])], [], {});
+  expect(lines.map((l) => [l.speakerId, l.text])).toEqual([["S1", "so um yes"], ["S2", "ok"]]);
+});
+
+test("leading unlabelled words join the first labelled run", () => {
+  const lines = toLines([segment(1, [w("um", 0, null), w("so", 1, "S2"), w("hi", 2, "S1")])], [merged], {});
+  expect(lines.map((l) => [l.speakerId, l.text, l.t0])).toEqual([["S1", "um so hi", 0]]);
+});
+
+test("a segment whose words are all unlabelled stays one unlabelled line", () => {
+  const lines = toLines([segment(1, [w("a", 0, null), w("b", 1, null)])], [], {});
+  expect(lines.map((l) => [l.key, l.speakerId, l.text])).toEqual([["1:0", null, "a b"]]);
 });
 
 test("a segment without words is one unlabelled line", () => {
