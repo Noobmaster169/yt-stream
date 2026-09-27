@@ -2,24 +2,13 @@
 
 import { useEffect, useState } from "react";
 
-import { SpeakerDetail } from "@/lib/api/schemas";
+import type { SpeakerDetail } from "@/lib/api/schemas";
+import { fetchSpeakerDetail } from "@/lib/api/speaker-detail";
 import { formatT } from "@/lib/format";
 import { speakerColor } from "@/lib/speaker-color";
 import { detailRows } from "@/lib/speaker-detail";
 
 type Load = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; detail: SpeakerDetail };
-
-async function fetchDetail(sessionId: string, speakerId: string, signal: AbortSignal): Promise<SpeakerDetail> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/speakers/${encodeURIComponent(speakerId)}`, { signal, cache: "no-store" });
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const message = typeof body === "object" && body !== null ? (body as { error?: unknown }).error : undefined;
-    throw new Error(typeof message === "string" ? message : `The speaker detail answered ${response.status}.`);
-  }
-  const parsed = SpeakerDetail.safeParse(body);
-  if (!parsed.success) throw new Error("The speaker detail answered outside the contract.");
-  return parsed.data;
-}
 
 /** The last windows' match scores for one speaker, fetched once when the row opens. */
 export function SpeakerDetailView({ sessionId, speakerId }: { sessionId: string; speakerId: string }) {
@@ -28,7 +17,7 @@ export function SpeakerDetailView({ sessionId, speakerId }: { sessionId: string;
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchDetail(sessionId, speakerId, controller.signal).then(
+    fetchSpeakerDetail(sessionId, speakerId, controller.signal).then(
       (detail) => setLoad({ kind: "ready", detail }),
       (error: unknown) => {
         if (controller.signal.aborted) return;
