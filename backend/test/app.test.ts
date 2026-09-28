@@ -10,6 +10,8 @@ import { closePool, getPool } from "../src/db";
 import { fakeSpeech } from "../src/ingest/__fakes__/fake-speech";
 import { createSessionRunner } from "../src/ingest/session-runner";
 import { createHub } from "../src/realtime/hub";
+import * as calls from "../src/repositories/calls";
+import * as claims from "../src/repositories/claims";
 import * as diarization from "../src/repositories/diarization";
 import * as sessions from "../src/repositories/sessions";
 import * as speakers from "../src/repositories/speakers";
@@ -82,6 +84,8 @@ test("a session lives: create, snapshot, transcript, events with stale Last-Even
   expect(snapshot.body.segments.map((s: { t0: number }) => s.t0)).toEqual([0, 5, 10, 15]);
   expect(snapshot.body.seq).toBe(5);
   expect(snapshot.body.speakers).toEqual([]);
+  expect(snapshot.body.claims).toEqual([]);
+  expect(snapshot.body.calls).toEqual([]);
 
   const transcript = await request(app).get(`/sessions/${id}/transcript?from=4&to=11`).set(auth);
   expect(transcript.body.map((s: { t0: number }) => s.t0)).toEqual([5, 10]);
@@ -141,4 +145,58 @@ test("GET /sessions/:id/speakers/:sid answers the speaker and its windows, 404 o
   const unknownSession = await request(app).get(`/sessions/${randomUUID()}/speakers/S1`).set(auth);
   expect(unknownSession.status).toBe(404);
   expect(unknownSession.body).toEqual({ error: "session not found" });
+});
+
+const seedCall = async (sessionId: string, error: string | null = null) =>
+  calls.insert(getPool(), sessionId, {
+    step: "extract", promptVersion: "v1", model: "sonnet", windowT0: 0, windowT1: 30, attempt: 1, input: "## new lines\n[00:01 S1] rates will fall",
+    output: error ? null : '{"claims":[]}', parsed: error ? null : { claims: [] }, inputTokens: error ? null : 10, outputTokens: error ? null : 2,
+    costUsd: error ? null : 0.001, latencyMs: 500, error,
+  });
+
+test("GET /sessions/:id/claims filters by time and keeps unverified ones; the snapshot carries claims and calls", async () => {
+  const row = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  const call = await seedCall(row.id);
+  await claims.insertMany(getPool(), row.id, call.id, [
+    { speakerId: "S1", t0: 1, t1: 3, claim: "early", topics: ["rates"], polarity: "bearish", quote: "rates will fall", quoteVerified: true, status: "ok" },
+    { speakerId: "S1", t0: 40, t1: 42, claim: "late", topics: [], polarity: "none", quote: "x", quoteVerified: true, status: "ok" },
+    { speakerId: null, t0: null, t1: null, claim: "nowhere", topics: [], polarity: "none", quote: "y", quoteVerified: false, status: "unverified" },
+  ]);
+  await seedCall(row.id, "llm-proxy unreachable");
+
+  const all = await request(app).get(`/sessions/${row.id}/claims`).set(auth);
+  expect(all.status).toBe(200);
+  expect(all.body.map((c: { claim: string }) => c.claim)).toEqual(["early", "late", "nowhere"]);
+  const some = await request(app).get(`/sessions/${row.id}/claims?from=10&to=50`).set(auth);
+  expect(some.body.map((c: { claim: string }) => c.claim)).toEqual(["late", "nowhere"]);
+  expect((await request(app).get(`/sessions/${row.id}/claims?from=abc`).set(auth)).status).toBe(400);
+  expect((await request(app).get(`/sessions/${randomUUID()}/claims`).set(auth)).status).toBe(404);
+
+  const snapshot = await request(app).get(`/sessions/${row.id}`).set(auth);
+  expect(snapshot.body.claims.map((c: { claim: string }) => c.claim)).toEqual(["early", "late", "nowhere"]);
+  expect(snapshot.body.calls.map((c: { claim_count: number; error: string | null }) => [c.claim_count, c.error])).toEqual([[3, null], [0, "llm-proxy unreachable"]]);
+});
+
+test("GET /calls/:id answers the call with its claims, 404 otherwise", async () => {
+  const row = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  const call = await seedCall(row.id);
+  await claims.insertMany(getPool(), row.id, call.id, [
+    { speakerId: "S1", t0: 1, t1: 3, claim: "early", topics: ["rates"], polarity: "bearish", quote: "rates will fall", quoteVerified: true, status: "ok" },
+  ]);
+  const found = await request(app).get(`/calls/${call.id}`).set(auth);
+  expect(found.status).toBe(200);
+  expect(found.body.call).toMatchObject({ id: call.id, input: "## new lines\n[00:01 S1] rates will fall", output: '{"claims":[]}', claim_count: 1 });
+  expect(found.body.claims.map((c: { claim: string }) => c.claim)).toEqual(["early"]);
+  expect((await request(app).get("/calls/987654321").set(auth)).status).toBe(404);
+  expect((await request(app).get("/calls/abc").set(auth)).status).toBe(404);
+  expect((await request(app).get(`/calls/${call.id}`)).status).toBe(401);
+});
+
+test("POST /sessions rejects an extraction config it cannot honour", async () => {
+  const badValue = await request(app).post("/sessions").set(auth).send({ url: URL, config: { extract_interval_s: 0 } });
+  expect(badValue.status).toBe(400);
+  expect(badValue.body.error).toMatch(/extract_interval_s/);
+  const badPrompt = await request(app).post("/sessions").set(auth).send({ url: URL, config: { extract_prompt: "v99" } });
+  expect(badPrompt.status).toBe(400);
+  expect(badPrompt.body.error).toMatch(/v99/);
 });

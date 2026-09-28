@@ -8,6 +8,7 @@ import * as speakers from "../repositories/speakers";
 
 const SNAPSHOT_SEGMENTS = 200;
 const SNAPSHOT_CLAIMS = 50;
+// Enough for the feed's head to show the last outcome after a reload, not a history.
 const SNAPSHOT_CALLS = 10;
 
 /** What a page needs to render before the first live event, stamped with the seq it is current to. */

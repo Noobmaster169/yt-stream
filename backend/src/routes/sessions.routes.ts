@@ -1,6 +1,7 @@
 import { Router } from "express";
 
-import { CreateSessionBody } from "../contracts";
+import { listVersions } from "../agents/prompts/registry";
+import { CreateSessionBody, ExtractConfig } from "../contracts";
 import type { Queryable } from "../db";
 import type { SessionRunner } from "../ingest/session-runner";
 import { videoIdFromUrl } from "../lib/youtube-id";
@@ -30,6 +31,16 @@ export function sessionsRouter({ db, hub, runner }: SessionsDeps): Router {
         return;
       }
       const config = { ...(body.data.config ?? {}), ...(body.data.speed !== undefined ? { speed: body.data.speed } : {}) };
+      const extract = ExtractConfig.safeParse(config);
+      if (!extract.success) {
+        const issue = extract.error.issues[0];
+        res.status(400).json({ error: `config.${issue?.path.join(".")}: ${issue?.message}` });
+        return;
+      }
+      if (!listVersions("extract").includes(extract.data.extract_prompt)) {
+        res.status(400).json({ error: `no extract prompt ${extract.data.extract_prompt}` });
+        return;
+      }
       const created = await sessions.create(db, { sourceUrl: body.data.url ?? null, sourceFile: body.data.file ?? null, config });
       res.status(201).json(await runner.start(created.id));
     } catch (error) {
