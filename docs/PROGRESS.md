@@ -55,3 +55,8 @@ Anything found outside the current phase's scope is written here, not built.
 - Prompt names are not substituted into the window until phase 4 gives speakers names.
 - A claim keeps the speaker its quote's line had at extraction time; a later relabel of that line
   does not re-attribute the claim. The drawer shows the window as it was.
+- `llm_calls.input_tokens` is the proxy's uncached count and excludes cache reads, so the drawer shows
+  single-digit input tokens for a 5 KB prompt. Store the cache read count too, or sum them.
+- The extraction window after an outage can be 140 s long and take 19 s; a cap on the fresh part below
+  `extract_max_s` would trade completeness for latency. Decide which the demo wants.
+- A quote from the middle of a long same-speaker run carries the run's start time, not the word's.
