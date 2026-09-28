@@ -26,10 +26,13 @@ fi
 git merge -q --ff-only origin/main
 echo "[$(date -Is)] deploying $before -> $after" >> "$LOG"
 
-cp deploy/compose.yaml "$STACK/compose.yaml"
-for f in run-ngrok.sh run-speech.sh auto-deploy.sh; do
-  cp "deploy/$f" "$STACK/$f"
-  chmod +x "$STACK/$f"
+# Written to a temporary name and renamed: this script is one of the files, and bash reads a
+# script as it runs, so overwriting it in place hands the running copy the new bytes mid-line.
+# A rename replaces the directory entry and the running copy keeps its old inode.
+for f in compose.yaml run-ngrok.sh run-speech.sh auto-deploy.sh; do
+  cp "deploy/$f" "$STACK/$f.new"
+  [ "$f" = compose.yaml ] || chmod +x "$STACK/$f.new"
+  mv -f "$STACK/$f.new" "$STACK/$f"
 done
 
 services=""

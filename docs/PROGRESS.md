@@ -60,3 +60,8 @@ Anything found outside the current phase's scope is written here, not built.
 - The extraction window after an outage can be 140 s long and take 19 s; a cap on the fresh part below
   `extract_max_s` would trade completeness for latency. Decide which the demo wants.
 - A quote from the middle of a long same-speaker run carries the run's start time, not the word's.
+
+- `auto-deploy.sh` fast-forwards the clone before it builds, so a build that fails or a run that dies
+  leaves the clone at the target commit and the next cron run sees nothing to do. The 2026-09-28
+  deploy of phase 3 died this way (the script overwrote itself, fixed since) and had to be finished
+  by hand. Deploy from a marker of the last successful commit instead of the clone's HEAD.
