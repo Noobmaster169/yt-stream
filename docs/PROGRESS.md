@@ -1,13 +1,13 @@
 # Progress
 
-Current phase: **3, claims**. In progress.
+Current phase: **4, names and polish**. Phases 1 to 3 are done (`docs/phases/`).
 
 ## Phases
 
 1. Thinnest slice: ASR only, transcript under the video. Done 2026-09-23.
 2. Speakers: windowed diarization, registry, turns, speakers panel. Done 2026-09-27.
-3. Claims: extraction, evidence check, claims feed, audit drawer. In progress.
-4. Names and polish: naming, merges, topics, delay slider, status bar. Not started.
+3. Claims: extraction, evidence check, claims feed, audit drawer. Done 2026-09-28.
+4. Names and polish: naming, merges, topics, delay slider, status bar. Current, not started.
 5. Replay and deploy: file input, compare page, compose on the box. Not started.
 
 ## Deployed
