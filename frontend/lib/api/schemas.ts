@@ -123,8 +123,9 @@ export const Snapshot = z.object({
   segments: z.array(Segment),
   health: Health.nullable(),
   speakers: z.array(Speaker),
-  claims: z.array(Claim),
-  calls: z.array(CallSummary),
+  // A deliberate read-side difference from the backend: the frontend deploys on Vercel before the box's api rolls forward, and a page must still parse the older snapshot in that window.
+  claims: z.array(Claim).default([]),
+  calls: z.array(CallSummary).default([]),
   seq: z.number(),
 });
 export type Snapshot = z.infer<typeof Snapshot>;

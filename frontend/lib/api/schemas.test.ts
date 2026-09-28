@@ -18,3 +18,13 @@ test("claims, calls and the two new events parse like the backend's contract", (
   expect(CallDetail.parse({ call: { ...call, input: "in", output: null, parsed: null }, claims: [claim] }).call.input).toBe("in");
   expect(Snapshot.safeParse({ session: {}, segments: [], health: null, speakers: [], seq: 0 }).success).toBe(false);
 });
+
+test("an older backend's snapshot without claims and calls parses with both empty", () => {
+  const session = {
+    id: "s", source_url: null, source_file: null, video_id: null, status: "live", started_at: null, stopped_at: null,
+    config: {}, models: {}, error: null, created_at: "2026-09-28T00:00:00.000Z",
+  };
+  const parsed = Snapshot.parse({ session, segments: [], health: null, speakers: [], seq: 0 });
+  expect(parsed.claims).toEqual([]);
+  expect(parsed.calls).toEqual([]);
+});
