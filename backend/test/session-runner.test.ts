@@ -261,6 +261,7 @@ function fakeExtractors() {
     configs.push(config);
     const extractor: Extractor = {
       tick: async () => void log.push(`tick ${sessionId}`),
+      flush: async () => void log.push(`flush ${sessionId}`),
       start: () => void log.push(`start ${sessionId}`),
       stop: () => void log.push(`stop ${sessionId}`),
     };
@@ -282,7 +283,7 @@ test("the extractor starts with the link, and stop flushes it once before stoppi
     expect(extractors.log).toEqual([`start ${created.id}`]);
     await runner.stop(created.id);
     await new Promise((resolve) => setImmediate(resolve));
-    expect(extractors.log).toEqual([`start ${created.id}`, `tick ${created.id}`, `stop ${created.id}`]);
+    expect(extractors.log).toEqual([`start ${created.id}`, `flush ${created.id}`, `stop ${created.id}`]);
   });
 });
 
@@ -296,7 +297,7 @@ test("a session speech ends, or drops, flushes and stops the extractor too", asy
     await runner.start(created.id);
     await ended.done;
     await new Promise((resolve) => setImmediate(resolve));
-    expect(extractors.log).toEqual([`start ${created.id}`, `tick ${created.id}`, `stop ${created.id}`]);
+    expect(extractors.log).toEqual([`start ${created.id}`, `flush ${created.id}`, `stop ${created.id}`]);
   });
 });
 

@@ -17,6 +17,8 @@ const SEGMENT_MARGIN_S = 30;
 
 export interface Extractor {
   tick(): Promise<void>;
+  /** Waits for a tick in flight, which skips a second tick, so the lines said while it waited are still extracted once. */
+  flush(): Promise<void>;
   start(): void;
   stop(): void;
 }
@@ -42,13 +44,19 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
   const timers: Timers = deps.timers ?? { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (handle) => clearInterval(handle as NodeJS.Timeout) };
   const prompt = { ...loadPrompt("extract", config.extract_prompt), model: config.extract_model };
   let cursorT = 0;
-  let inFlight = false;
+  let pending: Promise<void> | null = null;
   let stopped = false;
   let handle: unknown = null;
 
   async function tick(): Promise<void> {
-    if (inFlight || stopped) return;
-    inFlight = true;
+    if (pending || stopped) return;
+    pending = run().finally(() => {
+      pending = null;
+    });
+    await pending;
+  }
+
+  async function run(): Promise<void> {
     try {
       const from = Math.max(0, cursorT - config.context_tail_s - SEGMENT_MARGIN_S);
       const window = selectWindow(segmentsToLines(await segments.list(db, sessionId, { from })), cursorT, config);
@@ -60,13 +68,15 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
       if (result.call.error === null) cursorT = window.t1;
     } catch (error) {
       log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "extraction tick failed");
-    } finally {
-      inFlight = false;
     }
   }
 
   return {
     tick,
+    async flush() {
+      while (pending) await pending;
+      await tick();
+    },
     start() {
       if (handle !== null) return;
       handle = timers.setInterval(() => void tick(), config.extract_interval_s * 1000);

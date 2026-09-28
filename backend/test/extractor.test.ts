@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "vitest";
 
 import { fakeLlm } from "../src/agents/__fakes__/fake-llm";
+import type { LlmClient, LlmRequest } from "../src/agents/llm-client";
 import { ExtractConfig, type LiveEvent } from "../src/contracts";
 import { closePool } from "../src/db";
 import { createExtractor, extractorFactory, type Timers } from "../src/ingest/extractor";
@@ -112,5 +113,38 @@ test("the factory reads the session config, answers null when extraction is off,
     expect(factory({ db: tx, hub, sessionId: s.id, config: { speed: 2 } })).not.toBeNull();
     expect(() => factory({ db: tx, hub, sessionId: s.id, config: { extract_prompt: "v99" } })).toThrow(/no prompt extract\/v99/);
     expect(() => factory({ db: tx, hub, sessionId: s.id, config: { extract_interval_s: -1 } })).toThrow();
+  });
+});
+
+test("flush waits for the tick in flight and then extracts what arrived meanwhile", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const s = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await say(tx, s.id, 0, "rates will fall");
+    const requests: LlmRequest[] = [];
+    let entered: () => void = () => undefined;
+    const inCall = new Promise<void>((resolve) => (entered = resolve));
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const llm: LlmClient = {
+      async complete(request) {
+        requests.push(request);
+        entered();
+        await gate;
+        const text = claimsAnswer(requests.length === 1 ? "rates will fall" : "oil is up");
+        return { text, model: "fake/x", stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 1 }, costUsd: 0, latencyMs: 1 };
+      },
+    };
+    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm, config, timers: fakeTimers() });
+
+    const ticking = extractor.tick();
+    await inCall;
+    await say(tx, s.id, 30, "oil is up");
+    const flushing = extractor.flush();
+    release();
+    await Promise.all([ticking, flushing]);
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.user).toContain("[00:30 S1] oil is up");
   });
 });

@@ -37,7 +37,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
     if (ex) {
       // The tail since the last tick is extracted once more, detached: a stop must not wait on a model.
       void ex
-        .tick()
+        .flush()
         .catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "final extraction failed"))
         .finally(() => ex.stop());
     }
