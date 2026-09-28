@@ -44,8 +44,9 @@ Screenshots: `phase3-t2min*.png`, `phase3-proxy-down.png`, `phase3-t10min*.png` 
   6 bearish, 1 bullish. Speakers: S2 14, S4 7, S3 3, S1 1.
 - Three verified claims checked by hand against the words at their `t0`: each sat on a line of the speaker it
   names. Times are the line's, so a quote from the middle of a long run carries the run's start.
-- Empty answers are normal: seven calls returned no claims, five of them on a two-minute promo break
-  (t 291 to 414) where speech produced no segments at all and the loop made no calls.
+- Empty answers are normal: seven calls returned no claims. Between t 291 and t 414 speech produced no
+  segments, so the loop made no calls at all for about two minutes; the empty answers came from the calls
+  just before and after that gap, on promo text, sign-offs and a hand-off.
 - Outage: the proxy was killed at 11:24:54. The next tick's call failed at 11:25:12 (`llm-proxy unreachable`),
   the feed's head turned red with that reason, the transcript kept flowing and the SSE stayed open. The proxy
   came back at 11:25:43; the tick at 11:25:38 had got `unreachable`, retried once two seconds later and

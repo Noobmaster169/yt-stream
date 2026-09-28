@@ -40,7 +40,8 @@ curl -s https://antiques-hazelnut-footman.ngrok-free.dev/health  # the api, from
 A push to `main` reaches the box within three minutes: `auto-deploy.sh` fetches, and
 when the commit changed it rebuilds the api image when `backend/` changed, the proxy image
 when `proxy/` changed, and restarts speech when `speech/` changed. It never writes `.env`
-and never touches Postgres data.
+and never touches Postgres data. Since phase 3 the stack also needs `CLAUDE_CODE_OAUTH_TOKEN`
+in `~/yt-stream/.env` or every extraction call is stored as failed; see step 7 below.
 
 Restart speech by hand (the `[p]` keeps the pattern from matching your own shell; the
 runner script starts it again within five seconds):
