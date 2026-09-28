@@ -1,10 +1,14 @@
 import type { Session, Snapshot } from "../contracts";
 import type { Queryable } from "../db";
 import type { Hub } from "../realtime/hub";
+import * as calls from "../repositories/calls";
+import * as claims from "../repositories/claims";
 import * as segments from "../repositories/segments";
 import * as speakers from "../repositories/speakers";
 
 const SNAPSHOT_SEGMENTS = 200;
+const SNAPSHOT_CLAIMS = 50;
+const SNAPSHOT_CALLS = 10;
 
 /** What a page needs to render before the first live event, stamped with the seq it is current to. */
 export async function buildSnapshot(db: Queryable, hub: Hub, session: Session): Promise<Snapshot> {
@@ -17,6 +21,8 @@ export async function buildSnapshot(db: Queryable, hub: Hub, session: Session): 
     segments: await segments.latest(db, session.id, SNAPSHOT_SEGMENTS),
     health: latestHealth?.type === "health" ? latestHealth.data : null,
     speakers: await speakers.list(db, session.id),
+    claims: await claims.latest(db, session.id, SNAPSHOT_CLAIMS),
+    calls: await calls.latest(db, session.id, SNAPSHOT_CALLS),
     seq,
   };
 }

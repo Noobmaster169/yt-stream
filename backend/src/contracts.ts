@@ -4,6 +4,8 @@ import { z } from "zod";
  * Every shape that crosses a boundary: what speech sends, what the api answers,
  * what SSE carries. The frontend mirrors these by hand in lib/api/. snake_case
  * on the wire everywhere.
+ *
+ * One file on purpose: the frontend mirrors it line by line, so it may pass the 200 line limit.
  */
 
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -131,6 +133,67 @@ export type SpeakerDetail = z.infer<typeof SpeakerDetail>;
 export const TurnsUpdate = z.object({ window: DiarWindow, turns: z.array(Turn) });
 export type TurnsUpdate = z.infer<typeof TurnsUpdate>;
 
+export const Polarity = z.enum(["bullish", "bearish", "neutral", "none"]);
+export type Polarity = z.infer<typeof Polarity>;
+
+export const ClaimStatus = z.enum(["ok", "unverified", "duplicate"]);
+export type ClaimStatus = z.infer<typeof ClaimStatus>;
+
+export const Claim = z.object({
+  id: z.number(),
+  session_id: z.string(),
+  call_id: z.number(),
+  speaker_id: z.string().nullable(),
+  t0: z.number().nullable(),
+  t1: z.number().nullable(),
+  claim: z.string(),
+  topics: z.array(z.string()),
+  polarity: Polarity,
+  quote: z.string(),
+  quote_verified: z.boolean(),
+  status: ClaimStatus,
+  created_at: z.string(),
+});
+export type Claim = z.infer<typeof Claim>;
+
+// What the feed and the SSE ring carry about a call; the texts stay behind GET /calls/:id.
+export const CallSummary = z.object({
+  id: z.number(),
+  session_id: z.string(),
+  step: z.string(),
+  prompt_version: z.string(),
+  model: z.string(),
+  window_t0: z.number(),
+  window_t1: z.number(),
+  attempt: z.number(),
+  input_tokens: z.number().nullable(),
+  output_tokens: z.number().nullable(),
+  cost_usd: z.number().nullable(),
+  latency_ms: z.number(),
+  error: z.string().nullable(),
+  claim_count: z.number(),
+  created_at: z.string(),
+});
+export type CallSummary = z.infer<typeof CallSummary>;
+
+export const LlmCall = CallSummary.extend({ input: z.string(), output: z.string().nullable(), parsed: z.unknown() });
+export type LlmCall = z.infer<typeof LlmCall>;
+
+export const CallDetail = z.object({ call: LlmCall, claims: z.array(Claim) });
+export type CallDetail = z.infer<typeof CallDetail>;
+
+// Extraction settings, read out of session.config so a replay can change them without a deploy. Unknown keys are ignored.
+export const ExtractConfig = z.object({
+  extract: z.boolean().default(true),
+  extract_interval_s: z.number().positive().default(30),
+  context_tail_s: z.number().nonnegative().default(60),
+  extract_max_s: z.number().positive().default(120),
+  dedupe_n: z.number().int().nonnegative().default(20),
+  extract_model: z.string().min(1).default("sonnet"),
+  extract_prompt: z.string().regex(/^v\d+$/).default("v1"),
+});
+export type ExtractConfig = z.infer<typeof ExtractConfig>;
+
 export const CreateSessionBody = z
   .object({
     url: z.url().optional(),
@@ -146,6 +209,8 @@ export const Snapshot = z.object({
   segments: z.array(Segment),
   health: Health.nullable(),
   speakers: z.array(Speaker),
+  claims: z.array(Claim),
+  calls: z.array(CallSummary),
   seq: z.number(),
 });
 export type Snapshot = z.infer<typeof Snapshot>;
@@ -158,5 +223,7 @@ export const LiveEvent = z.discriminatedUnion("type", [
   z.object({ seq: z.number(), type: z.literal("segment.updated"), data: Segment }),
   z.object({ seq: z.number(), type: z.literal("turns"), data: TurnsUpdate }),
   z.object({ seq: z.number(), type: z.literal("speaker"), data: Speaker }),
+  z.object({ seq: z.number(), type: z.literal("call"), data: CallSummary }),
+  z.object({ seq: z.number(), type: z.literal("claims.new"), data: z.array(Claim) }),
 ]);
 export type LiveEvent = z.infer<typeof LiveEvent>;
