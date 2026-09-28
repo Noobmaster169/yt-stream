@@ -49,6 +49,7 @@ test("ExtractConfig fills every default from an empty session config and rejects
   });
   expect(ExtractConfig.parse({ speed: 2, extract_model: "haiku" }).extract_model).toBe("haiku");
   expect(ExtractConfig.safeParse({ extract_interval_s: 0 }).success).toBe(false);
+  expect(ExtractConfig.safeParse({ extract_interval_s: 0.5 }).success).toBe(false);
   expect(ExtractConfig.safeParse({ extract_prompt: "latest" }).success).toBe(false);
 });
 

@@ -185,7 +185,7 @@ export type CallDetail = z.infer<typeof CallDetail>;
 // Extraction settings, read out of session.config so a replay can change them without a deploy. Unknown keys are ignored.
 export const ExtractConfig = z.object({
   extract: z.boolean().default(true),
-  extract_interval_s: z.number().positive().default(30),
+  extract_interval_s: z.number().min(1).default(30), // below a second the loop queries the database nonstop while it waits for lines
   context_tail_s: z.number().nonnegative().default(60),
   extract_max_s: z.number().positive().default(120),
   dedupe_n: z.number().int().nonnegative().default(20),
