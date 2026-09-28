@@ -54,9 +54,10 @@ test("an unverifiable quote is stored unverified with no speaker and no time; a 
     const llm = fakeLlm(answer([
       { ...fed, quote: "the Fed will cut in December" },
       { claim: "Oil will reach 90 dollars.", topics: ["oil"], polarity: "bullish", quote: "oil is heading to ninety dollars" },
+      { claim: "Gold will hit 3000 dollars.", topics: ["gold"], polarity: "bullish", quote: "gold to three thousand" },
     ]));
     const result = await runExtraction({ db: tx, llm: llm.client, sessionId: s.id, prompt }, window, [prior]);
-    expect(result.claims.map((c) => [c.status, c.quote_verified, c.speaker_id, c.t0])).toEqual([["duplicate", false, null, null], ["ok", true, null, 36]]);
+    expect(result.claims.map((c) => [c.status, c.quote_verified, c.speaker_id, c.t0])).toEqual([["duplicate", false, null, null], ["ok", true, null, 36], ["unverified", false, null, null]]);
     expect(llm.requests[0]?.user).toContain(`## already extracted\n- ${fed.claim}`);
   });
 });
