@@ -17,7 +17,7 @@ const session: Snapshot["session"] = {
   created_at: "2026-09-23T00:00:00.000Z",
 };
 const seg = (id: number, t0: number, text = "x"): Segment => ({ id, session_id: "s", t0, t1: t0 + 1, text, words: [] });
-const snapshot: Snapshot = { session, segments: [seg(1, 0), seg(2, 5)], health: null, speakers: [], seq: 2 };
+const snapshot: Snapshot = { session, segments: [seg(1, 0), seg(2, 5)], health: null, speakers: [], claims: [], calls: [], seq: 2 };
 
 test("initial state comes from the snapshot, connecting", () => {
   const state = initialState(snapshot);
@@ -131,4 +131,33 @@ test("speakersHeading counts distinct speakers and notes merges", () => {
   expect(speakersHeading([])).toBe("speakers");
   expect(speakersHeading([spk("S1", 0), spk("S2", 1)])).toBe("speakers 2");
   expect(speakersHeading([spk("S1", 0), spk("S2", 1, "S1"), spk("S3", 2)])).toBe("speakers 2 (+1 merged)");
+});
+
+import type { CallSummary, Claim } from "./api/schemas";
+
+const claimAt = (id: number, t0: number | null): Claim => ({
+  id, session_id: "s", call_id: 1, speaker_id: t0 === null ? null : "S1", t0, t1: t0 === null ? null : t0 + 2, claim: `c${id}`, topics: [],
+  polarity: "none", quote: "q", quote_verified: t0 !== null, status: t0 === null ? "unverified" : "ok", created_at: "2026-09-28T00:00:00.000Z",
+});
+const callAt = (id: number, error: string | null = null): CallSummary => ({
+  id, session_id: "s", step: "extract", prompt_version: "v1", model: "sonnet", window_t0: 0, window_t1: 30, attempt: 1,
+  input_tokens: 10, output_tokens: 5, cost_usd: 0.001, latency_ms: 800, error, claim_count: error ? 0 : 1, created_at: "2026-09-28T00:00:00.000Z",
+});
+
+test("claims.new appends new claims once, oldest first, and a call event keeps the last ten", () => {
+  let state = initialState({ ...snapshot, claims: [claimAt(1, 5)], calls: [callAt(1)] });
+  state = applyEvent(state, { seq: 3, type: "claims.new", data: [claimAt(2, 30), claimAt(3, null)] });
+  state = applyEvent(state, { seq: 4, type: "claims.new", data: [claimAt(2, 30)] });
+  expect(state.claims.map((c) => c.id)).toEqual([1, 2, 3]);
+  for (let i = 2; i <= 12; i++) state = applyEvent(state, { seq: 4 + i, type: "call", data: callAt(i, i === 12 ? "boom" : null) });
+  expect(state.calls.map((c) => c.id)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  expect(state.calls.at(-1)?.error).toBe("boom");
+  expect(state.seq).toBe(16);
+});
+
+test("a snapshot event replaces claims and calls too", () => {
+  let state = initialState({ ...snapshot, claims: [claimAt(1, 5)], calls: [callAt(1)] });
+  state = applyEvent(state, { seq: 9, type: "snapshot", data: { ...snapshot, claims: [claimAt(7, 90)], calls: [], seq: 9 } });
+  expect(state.claims.map((c) => c.id)).toEqual([7]);
+  expect(state.calls).toEqual([]);
 });

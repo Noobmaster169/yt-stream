@@ -11,7 +11,7 @@ function reduce(state: SessionState, action: Action): SessionState {
   return action.kind === "event" ? applyEvent(state, action.event) : setConnection(state, action.value);
 }
 
-const TYPES = ["snapshot", "segment", "segment.updated", "turns", "speaker", "health", "session"] as const;
+const TYPES = ["snapshot", "segment", "segment.updated", "turns", "speaker", "health", "session", "call", "claims.new"] as const;
 
 /**
  * One EventSource per page. The browser reconnects on its own and sends
