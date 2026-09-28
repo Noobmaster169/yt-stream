@@ -1,12 +1,12 @@
 # Progress
 
-Current phase: **3, claims**. Phases 1 and 2 are done (`docs/phases/`).
+Current phase: **3, claims**. In progress.
 
 ## Phases
 
 1. Thinnest slice: ASR only, transcript under the video. Done 2026-09-23.
 2. Speakers: windowed diarization, registry, turns, speakers panel. Done 2026-09-27.
-3. Claims: extraction, evidence check, claims feed, audit drawer. Current, not started.
+3. Claims: extraction, evidence check, claims feed, audit drawer. In progress.
 4. Names and polish: naming, merges, topics, delay slider, status bar. Not started.
 5. Replay and deploy: file input, compare page, compose on the box. Not started.
 
@@ -49,3 +49,9 @@ Anything found outside the current phase's scope is written here, not built.
 - The relabel flash compares stored speakers, not displayed ones: a word with no speaker is drawn
   in its neighbour's colour, and when a later window gives it another speaker its colour changes
   without a flash. Compare the folded, resolved ids of the segment before and after instead.
+- The speaker side of the audit drawer (turn list, name proposals) waits for names in phase 4; the
+  speakers panel's scores stand in.
+- Session cost in the status bar needs a per-session total from the API; phase 4.
+- Prompt names are not substituted into the window until phase 4 gives speakers names.
+- A claim keeps the speaker its quote's line had at extraction time; a later relabel of that line
+  does not re-attribute the claim. The drawer shows the window as it was.
