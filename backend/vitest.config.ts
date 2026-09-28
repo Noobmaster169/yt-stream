@@ -11,6 +11,7 @@ export const TEST_ENV = {
   PG_USER: "postgres",
   PG_PASSWORD: "localdev",
   SPEECH_URL: "ws://127.0.0.1:1/sessions",
+  LLM_PROXY_URL: "http://127.0.0.1:1",
   API_SHARED_SECRET: "test-key",
   LOG_LEVEL: "silent",
 };
