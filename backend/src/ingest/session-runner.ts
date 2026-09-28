@@ -6,6 +6,7 @@ import type { Hub } from "../realtime/hub";
 import * as events from "../repositories/events";
 import * as segments from "../repositories/segments";
 import * as sessions from "../repositories/sessions";
+import type { Extractor, ExtractorFactory } from "./extractor";
 import { createSpeakerTracker, type SpeakerTracker } from "./speaker-tracker";
 import type { SpeechConnector, SpeechLink } from "./speech-client";
 
@@ -18,18 +19,28 @@ export interface SessionRunner {
 }
 
 /** Persist first, publish second: what the browser sees is always already stored. */
-export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: SpeechConnector }): SessionRunner {
-  const { db, hub, connect } = deps;
+export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: SpeechConnector; extractor?: ExtractorFactory }): SessionRunner {
+  const { db, hub, connect, extractor } = deps;
   const links = new Map<string, SpeechLink>();
   const seqs = new Map<string, number>();
   const pending = new Map<string, Promise<Session>>();
   const trackers = new Map<string, SpeakerTracker>();
+  const extractors = new Map<string, Extractor>();
 
   const publishSession = (session: Session) => hub.publish(session.id, { type: "session", data: session });
 
   const release = (sessionId: string): boolean => {
     seqs.delete(sessionId);
     trackers.delete(sessionId);
+    const ex = extractors.get(sessionId);
+    extractors.delete(sessionId);
+    if (ex) {
+      // The tail since the last tick is extracted once more, detached: a stop must not wait on a model.
+      void ex
+        .tick()
+        .catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "final extraction failed"))
+        .finally(() => ex.stop());
+    }
     return links.delete(sessionId);
   };
 
@@ -97,6 +108,14 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
       speed: typeof speed === "number" ? speed : undefined,
       config: session.config,
     };
+    // Built before the socket opens: a bad config or a missing prompt version fails the start with nothing to clean up.
+    let ex: Extractor | null = null;
+    try {
+      ex = extractor?.({ db, hub, sessionId, config: session.config }) ?? null;
+    } catch (error) {
+      publishSession(await sessions.setStatus(db, sessionId, "degraded"));
+      throw error;
+    }
     // Numbering continues from storage so a restarted backend never reuses a stored seq.
     seqs.set(sessionId, await events.maxSeq(db, sessionId));
     trackers.set(sessionId, createSpeakerTracker({ db, hub, sessionId }));
@@ -106,6 +125,10 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         onClose: (reason) => onClose(sessionId, reason),
       });
       links.set(sessionId, link);
+      if (ex) {
+        extractors.set(sessionId, ex);
+        ex.start();
+      }
     } catch (error) {
       seqs.delete(sessionId);
       trackers.delete(sessionId);
