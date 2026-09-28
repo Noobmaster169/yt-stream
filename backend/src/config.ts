@@ -10,6 +10,8 @@ const Env = z.object({
   PG_PASSWORD: z.string().min(1),
   // The speech service's session socket. Tunnelled from the box in development.
   SPEECH_URL: z.string().min(1).default("ws://127.0.0.1:8100/sessions"),
+  // The llm-proxy. Host loopback 4002 is where compose.local.yaml publishes it; inside compose it is http://llm-proxy:4000.
+  LLM_PROXY_URL: z.url().default("http://127.0.0.1:4002"),
   API_SHARED_SECRET: z.string().min(1),
   // How many live events a session keeps for SSE reconnects before a client must refetch the snapshot.
   SSE_RING_CAPACITY: z.coerce.number().int().positive().default(1000),

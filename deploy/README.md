@@ -9,6 +9,7 @@ third stack on the box, next to yt-engine and retina; nothing here collides with
 | --- | --- | --- |
 | Postgres 17 | compose service, private network | nothing published |
 | api | compose service, built on the box from the clone | `127.0.0.1:8092`, and the tunnel |
+| llm-proxy | compose service, built on the box from the clone, Claude Code CLI inside | nothing published, api reaches it as llm-proxy:4000 |
 | speech | host process, diarize conda env, GPU (`run-speech.sh`) | `172.17.0.1:8100`, the docker bridge only |
 | ngrok | `run-ngrok.sh`, its own account and config | outbound only |
 
@@ -33,11 +34,14 @@ Public URL of the api: `https://antiques-hazelnut-footman.ngrok-free.dev`.
 ../vps/monash.sh 'tail -5 ~/yt-stream/speech.log'                # the speech service
 ../vps/monash.sh 'curl -s 127.0.0.1:8092/health'                 # the api, from the box
 curl -s https://antiques-hazelnut-footman.ngrok-free.dev/health  # the api, from anywhere
+../vps/monash.sh 'cd ~/yt-stream && docker compose exec llm-proxy curl -s 127.0.0.1:4000/healthz'
 ```
 
 A push to `main` reaches the box within three minutes: `auto-deploy.sh` fetches, and
-when the commit changed it rebuilds the api image when `backend/` changed and restarts
-speech when `speech/` changed. It never writes `.env` and never touches Postgres data.
+when the commit changed it rebuilds the api image when `backend/` changed, the proxy image
+when `proxy/` changed, and restarts speech when `speech/` changed. It never writes `.env`
+and never touches Postgres data. Since phase 3 the stack also needs `CLAUDE_CODE_OAUTH_TOKEN`
+in `~/yt-stream/.env` or every extraction call is stored as failed; see step 7 below.
 
 Restart speech by hand (the `[p]` keeps the pattern from matching your own shell; the
 runner script starts it again within five seconds):
@@ -81,6 +85,9 @@ Reach speech from a dev machine (it binds to the docker bridge, not loopback):
    ```
 6. Smoke: `/health` on the box and through the domain, then one session through the
    domain (`POST /sessions` with the bearer) until a `segment` frame arrives on `/events`.
+7. Phase 3: add `CLAUDE_CODE_OAUTH_TOKEN=<token>` to `~/yt-stream/.env` (the same kind of
+   token retina's stack uses; make one with `claude setup-token` on a logged-in machine),
+   then `docker compose build llm-proxy && docker compose up -d`.
 
 ## The frontend
 

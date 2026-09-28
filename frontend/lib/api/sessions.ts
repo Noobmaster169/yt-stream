@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { Session, Snapshot, SpeakerDetail } from "./schemas";
+import { CallDetail, Session, Snapshot, SpeakerDetail } from "./schemas";
 import { BackendError, get, parseAs, refusalMessage, request } from "./transport";
 
 export * from "./schemas";
@@ -21,6 +21,13 @@ export async function getSpeaker(id: string, sid: string): Promise<SpeakerDetail
   if (response.status === 404) return null;
   if (!response.ok) throw new BackendError(await refusalMessage(response), response.status);
   return parseAs(SpeakerDetail, response, "GET /sessions/:id/speakers/:sid");
+}
+
+export async function getCall(id: number): Promise<CallDetail | null> {
+  const response = await request(`/calls/${id}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new BackendError(await refusalMessage(response), response.status);
+  return parseAs(CallDetail, response, "GET /calls/:id");
 }
 
 export async function createSession(url: string): Promise<Session> {

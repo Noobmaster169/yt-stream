@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Pull-based deploy. GitHub cannot reach the box, so cron runs this every three minutes:
 # it fetches origin/main and, only when the commit changed, copies the stack files,
-# rebuilds the api image when backend/ changed, and restarts speech when speech/ changed.
+# rebuilds the api image when backend/ changed and the proxy image when proxy/ changed,
+# and restarts speech when speech/ changed.
 # It never writes ~/yt-stream/.env and never touches Postgres data.
 #
 # Install: crontab -e -> */3 * * * * /home/student/yt-stream/auto-deploy.sh
@@ -31,9 +32,13 @@ for f in run-ngrok.sh run-speech.sh auto-deploy.sh; do
   chmod +x "$STACK/$f"
 done
 
-if ! git diff --quiet "$before" "$after" -- backend deploy/compose.yaml; then
-  (cd "$STACK" && docker compose build api && docker compose up -d) >> "$LOG" 2>&1
-  echo "[$(date -Is)] api rebuilt and restarted" >> "$LOG"
+services=""
+if ! git diff --quiet "$before" "$after" -- backend deploy/compose.yaml; then services="$services api"; fi
+if ! git diff --quiet "$before" "$after" -- proxy; then services="$services llm-proxy"; fi
+if [ -n "$services" ]; then
+  # shellcheck disable=SC2086
+  (cd "$STACK" && docker compose build $services && docker compose up -d) >> "$LOG" 2>&1
+  echo "[$(date -Is)] rebuilt and restarted:$services" >> "$LOG"
 fi
 
 if ! git diff --quiet "$before" "$after" -- speech; then

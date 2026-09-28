@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { CreateSessionBody, LiveEvent, SpeechEvent } from "../src/contracts";
+import { CallSummary, Claim, CreateSessionBody, ExtractConfig, LiveEvent, Snapshot, SpeechEvent } from "../src/contracts";
 
 test("SpeechEvent parses what speech sends and rejects the rest", () => {
   const segment = SpeechEvent.parse({ type: "asr.segment", t0: 1, t1: 2, text: "hi", words: [{ w: "hi", t0: 1, t1: 2, p: 0.9 }] });
@@ -41,4 +41,31 @@ test("speech speaker events parse, and health without gpu_ms_diar defaults to 0"
   expect(SpeechEvent.parse({ type: "speaker.merged", speaker_id: "S5", into: "S2", score: 0.81 }).type).toBe("speaker.merged");
   const health = SpeechEvent.parse({ type: "health", t: 1, lag_s: 0, gpu_ms_asr: 1, buffer_s: 0 });
   expect(health.type === "health" && health.gpu_ms_diar).toBe(0);
+});
+
+test("ExtractConfig fills every default from an empty session config and rejects bad values", () => {
+  expect(ExtractConfig.parse({})).toEqual({
+    extract: true, extract_interval_s: 30, context_tail_s: 60, extract_max_s: 120, dedupe_n: 20, extract_model: "sonnet", extract_prompt: "v1",
+  });
+  expect(ExtractConfig.parse({ speed: 2, extract_model: "haiku" }).extract_model).toBe("haiku");
+  expect(ExtractConfig.safeParse({ extract_interval_s: 0 }).success).toBe(false);
+  expect(ExtractConfig.safeParse({ extract_interval_s: 0.5 }).success).toBe(false);
+  expect(ExtractConfig.safeParse({ extract_prompt: "latest" }).success).toBe(false);
+});
+
+test("claim and call events parse and the snapshot carries both lists", () => {
+  const claim = {
+    id: 1, session_id: "s", call_id: 7, speaker_id: null, t0: null, t1: null, claim: "x", topics: ["fed"],
+    polarity: "none", quote: "x", quote_verified: false, status: "unverified", created_at: "2026-09-28T00:00:00.000Z",
+  };
+  expect(Claim.parse(claim).status).toBe("unverified");
+  expect(Claim.safeParse({ ...claim, polarity: "up" }).success).toBe(false);
+  const call = {
+    id: 7, session_id: "s", step: "extract", prompt_version: "v1", model: "sonnet", window_t0: 0, window_t1: 30, attempt: 1,
+    input_tokens: 10, output_tokens: 5, cost_usd: 0.001, latency_ms: 800, error: null, claim_count: 1, created_at: "2026-09-28T00:00:00.000Z",
+  };
+  expect(CallSummary.parse(call).claim_count).toBe(1);
+  expect(LiveEvent.parse({ seq: 1, type: "claims.new", data: [claim] }).type).toBe("claims.new");
+  expect(LiveEvent.parse({ seq: 2, type: "call", data: call }).type).toBe("call");
+  expect(Snapshot.safeParse({ session: {}, segments: [], health: null, speakers: [], seq: 0 }).success).toBe(false);
 });

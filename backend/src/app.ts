@@ -6,6 +6,8 @@ import type { SessionRunner } from "./ingest/session-runner";
 import { RetryableError, TerminalError, UpstreamError } from "./lib/errors";
 import { childLogger } from "./lib/logger";
 import type { Hub } from "./realtime/hub";
+import { callsRouter } from "./routes/calls.routes";
+import { claimsRouter } from "./routes/claims.routes";
 import { eventsRouter } from "./routes/events.routes";
 import { sessionsRouter } from "./routes/sessions.routes";
 import { speakersRouter } from "./routes/speakers.routes";
@@ -36,6 +38,8 @@ export function createApp(deps: AppDeps): express.Express {
   app.use("/sessions", sessionsRouter(deps));
   app.use("/sessions", eventsRouter(deps));
   app.use("/sessions", speakersRouter(deps));
+  app.use("/sessions", claimsRouter(deps));
+  app.use("/calls", callsRouter(deps));
 
   app.use(
     // Four parameters are what make Express treat this as an error handler.

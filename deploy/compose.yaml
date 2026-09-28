@@ -5,7 +5,8 @@
 # loopback port is published, and ngrok publishes that outward. The speech service
 # is not a container: it needs the GPU and the diarize conda env, so it runs on the
 # host (run-speech.sh) bound to the docker bridge address, which is what
-# host.docker.internal resolves to inside the api container.
+# host.docker.internal resolves to inside the api container. The llm-proxy is a third
+# container on the same private network.
 services:
   postgres:
     image: postgres:17-alpine
@@ -20,6 +21,16 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # The llm-proxy, built from the clone. No published port: only the api calls it. The
+  # login is CLAUDE_CODE_OAUTH_TOKEN in ~/yt-stream/.env; without it the stack still
+  # comes up and every extraction call is stored as a failed call.
+  llm-proxy:
+    build: ../projects/yt-stream/proxy
+    image: yt-stream-llm-proxy:local
+    restart: unless-stopped
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
 
   api:
     build: ../projects/yt-stream/backend
@@ -37,11 +48,14 @@ services:
       PG_USER: postgres
       PG_PASSWORD: ${PG_PASSWORD:?set PG_PASSWORD in .env}
       SPEECH_URL: ws://host.docker.internal:8100/sessions
+      LLM_PROXY_URL: http://llm-proxy:4000
       API_SHARED_SECRET: ${API_SHARED_SECRET:?set API_SHARED_SECRET in .env}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:
       postgres:
         condition: service_healthy
+      llm-proxy:
+        condition: service_started
     healthcheck:
       # /health is 200 when Postgres answers and 503 when it does not. start_period
       # covers the migrations, which run before the process listens.

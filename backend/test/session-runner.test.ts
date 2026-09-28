@@ -3,7 +3,9 @@ import { afterAll, expect, test } from "vitest";
 import type { LiveEvent, SpeechEvent } from "../src/contracts";
 import { closePool } from "../src/db";
 import { fakeSpeech } from "../src/ingest/__fakes__/fake-speech";
+import type { Extractor, ExtractorFactory } from "../src/ingest/extractor";
 import { createSessionRunner } from "../src/ingest/session-runner";
+import { TerminalError } from "../src/lib/errors";
 import { createHub } from "../src/realtime/hub";
 import * as events from "../src/repositories/events";
 import * as segments from "../src/repositories/segments";
@@ -249,5 +251,71 @@ test("speaker.merged marks the row and later assignments use the survivor", asyn
     expect((await speakersRepo.get(tx, created.id, "S1"))?.talk_s).toBe(10);
     const [stored] = await segments.list(tx, created.id, {});
     expect(stored?.words[0]?.speaker_id).toBe("S1");
+  });
+});
+
+function fakeExtractors() {
+  const log: string[] = [];
+  const configs: Record<string, unknown>[] = [];
+  const factory: ExtractorFactory = ({ sessionId, config }) => {
+    configs.push(config);
+    const extractor: Extractor = {
+      tick: async () => void log.push(`tick ${sessionId}`),
+      flush: async () => void log.push(`flush ${sessionId}`),
+      start: () => void log.push(`start ${sessionId}`),
+      stop: () => void log.push(`stop ${sessionId}`),
+    };
+    return extractor;
+  };
+  return { factory, log, configs };
+}
+
+test("the extractor starts with the link, and stop flushes it once before stopping it", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([started], { closeAfter: false });
+    const extractors = fakeExtractors();
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector, extractor: extractors.factory });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: { extract_model: "haiku" } });
+    await runner.start(created.id);
+    await speech.done;
+    expect(extractors.configs).toEqual([{ extract_model: "haiku" }]);
+    expect(extractors.log).toEqual([`start ${created.id}`]);
+    await runner.stop(created.id);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(extractors.log).toEqual([`start ${created.id}`, `flush ${created.id}`, `stop ${created.id}`]);
+  });
+});
+
+test("a session speech ends, or drops, flushes and stops the extractor too", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const ended = fakeSpeech([started, { type: "session.ended", reason: "source_ended", message: "" }]);
+    const extractors = fakeExtractors();
+    const runner = createSessionRunner({ db: tx, hub, connect: ended.connector, extractor: extractors.factory });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await runner.start(created.id);
+    await ended.done;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(extractors.log).toEqual([`start ${created.id}`, `flush ${created.id}`, `stop ${created.id}`]);
+  });
+});
+
+test("a factory that refuses the config fails the start before any socket opens", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([started], { closeAfter: false });
+    const runner = createSessionRunner({
+      db: tx,
+      hub,
+      connect: speech.connector,
+      extractor: () => {
+        throw new TerminalError("no prompt extract/v99");
+      },
+    });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: { extract_prompt: "v99" } });
+    await expect(runner.start(created.id)).rejects.toThrow(/v99/);
+    expect(speech.starts).toHaveLength(0);
+    expect((await sessions.get(tx, created.id))?.status).toBe("degraded");
   });
 });

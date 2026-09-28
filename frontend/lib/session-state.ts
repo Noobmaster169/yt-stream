@@ -1,12 +1,17 @@
-import type { Health, LiveEvent, Segment, Session, Snapshot, Speaker, TurnsUpdate } from "./api/schemas";
+import type { CallSummary, Claim, Health, LiveEvent, Segment, Session, Snapshot, Speaker, TurnsUpdate } from "./api/schemas";
 
 export type Connection = "connecting" | "open" | "closed";
+
+const MAX_CLAIMS = 500;
+const MAX_CALLS = 10;
 
 export interface SessionState {
   session: Session;
   segments: Segment[];
   health: Health | null;
   speakers: Speaker[];
+  claims: Claim[];
+  calls: CallSummary[];
   revisions: Record<number, number>;
   lastTurns: TurnsUpdate | null;
   seq: number;
@@ -19,6 +24,8 @@ export function initialState(snapshot: Snapshot): SessionState {
     segments: snapshot.segments,
     health: snapshot.health,
     speakers: snapshot.speakers,
+    claims: snapshot.claims,
+    calls: snapshot.calls,
     revisions: {},
     lastTurns: null,
     seq: snapshot.seq,
@@ -71,6 +78,13 @@ export function applyEvent(state: SessionState, event: LiveEvent): SessionState 
       return { ...state, seq, health: event.data };
     case "session":
       return { ...state, seq, session: event.data };
+    case "claims.new": {
+      const known = new Set(state.claims.map((c) => c.id));
+      const added = event.data.filter((c) => !known.has(c.id));
+      return { ...state, seq, claims: [...state.claims, ...added].slice(-MAX_CLAIMS) };
+    }
+    case "call":
+      return { ...state, seq, calls: [...state.calls.filter((c) => c.id !== event.data.id), event.data].slice(-MAX_CALLS) };
   }
 }
 

@@ -3,13 +3,14 @@
 A live YouTube stream ingestor: the video beside a transcript, speakers and claims,
 every one of them auditable. Design: `docs/superpowers/specs/2026-09-23-live-stream-ingestor-design.md`.
 
-Three packages, run from inside each. Never run commands at the root.
+Four packages, run from inside each. Never run commands at the root.
 
 | Package | What | Port |
 | --- | --- | --- |
 | `speech/` | Python. Audio in, transcript events out. Needs the GPU box. | 8100 |
 | `backend/` | TypeScript. Sessions, storage, SSE. | 8092 |
 | `frontend/` | Next.js. The dashboard. | 3000 |
+| `proxy/` | Python. The Anthropic wire in front of claude -p. | 4002 |
 
 ## Development
 
@@ -27,6 +28,9 @@ cd backend && docker compose -f compose.local.yaml up -d && pnpm install && pnpm
 cd frontend && cp .env.example .env.local
 cd frontend && pnpm install && pnpm dev
 ```
+
+The compose stack now includes the llm-proxy; set `CLAUDE_CODE_OAUTH_TOKEN` in `backend/.env`
+(`claude setup-token`) or every extraction call is stored as failed.
 
 Tests: `pytest` in `speech/`, `pnpm test` in `backend/` (needs the compose Postgres), `pnpm test` in `frontend/`.
 
