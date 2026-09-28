@@ -12,9 +12,9 @@ and latency behind each claim.
 ## Exit checklist
 
 - [x] `pnpm test` and `pnpm type-check` green in `backend/`; `pnpm test`, `pnpm type-check`, `pnpm lint` in `frontend/`.
-- [ ] The proxy answers `/healthz` locally and in the box's compose, and `GET /calls/:id` shows a real `sonnet` call.
-      Locally yes, both the container on 4002 and a host proxy on 4003; the drawer showed real `sonnet` calls.
-      The box's compose gets the proxy with the push to `main` and needs `CLAUDE_CODE_OAUTH_TOKEN` in its `.env` first (deploy/README.md step 7).
+- [x] The proxy answers `/healthz` locally and in the box's compose, and `GET /calls/:id` shows a real `sonnet` call.
+      Locally on 2026-09-28, both the container on 4002 and a host proxy on 4003, with real `sonnet` calls in the drawer.
+      On the box on 2026-09-29, after the token went into its `.env` and the interrupted deploy was finished by hand.
 - [x] A session against the Bloomberg live URL shows its first claim within 90 s of the first transcript line.
 - [x] Over 10 minutes, at least 80 % of claims are verified (`status = ok`), and every unverified one is explainable from the drawer (the quote differs from the transcript, and how).
 - [x] Every verified claim's speaker and time match the transcript line its quote sits in.
