@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 
-import { type ClaimFilters, claimsHref } from "@/lib/claim-filters";
+import { type ClaimFilters, claimsHref, Q_MAX } from "@/lib/claim-filters";
 
 export const SEARCH_ID = "claims-search";
 
@@ -25,7 +25,8 @@ export function SearchBox({ filters }: { filters: ClaimFilters }) {
   }
 
   useEffect(() => {
-    const q = value.trim();
+    // Sliced like parseFilters slices the URL's q, or a longer value would never match and would re-send forever.
+    const q = value.trim().slice(0, Q_MAX);
     if (q === filters.q) return;
     const timer = setTimeout(() => {
       setSent(q);
@@ -42,6 +43,7 @@ export function SearchBox({ filters }: { filters: ClaimFilters }) {
       <input
         id={SEARCH_ID}
         type="search"
+        maxLength={Q_MAX}
         value={value}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {

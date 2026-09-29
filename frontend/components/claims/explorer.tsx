@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AuditDrawer } from "@/components/session/audit-drawer";
 import { fetchClaimPage } from "@/lib/api/claim-search";
@@ -27,12 +27,28 @@ export function Explorer({ filters, data, titles }: Props) {
   const [speakers, setSpeakers] = useState(data.session_speakers);
   const [more, setMore] = useState<More>({ kind: "idle" });
   const [open, setOpen] = useState<ClaimHit | null>(null);
+  // The row a drawer was opened from. The drawer unmounts on close and focus would fall to body, so it goes back here.
+  const opener = useRef<HTMLElement | null>(null);
   const labels = useMemo(
     () => Object.fromEntries(data.shows.map((show) => [show.session_id, showLabel(show, show.video_id ? titles[show.video_id] : null)])),
     [data.shows, titles],
   );
 
   useKeyboard(open !== null);
+
+  function openClaim(claim: ClaimHit, row: HTMLElement) {
+    opener.current = row;
+    setOpen(claim);
+  }
+
+  function closeClaim() {
+    setOpen(null);
+    const row = opener.current;
+    opener.current = null;
+    requestAnimationFrame(() => {
+      if (row?.isConnected) row.focus();
+    });
+  }
 
   async function loadMore() {
     if (next === null) return;
@@ -49,7 +65,8 @@ export function Explorer({ filters, data, titles }: Props) {
     }
   }
 
-  if (data.total === 0 && !isFiltered(filters)) {
+  // Only when nothing at all is stored; with `all` off, unverified claims may exist and the toggle must stay in reach.
+  if (data.total === 0 && !isFiltered(filters) && filters.all) {
     return (
       <p className="py-10 text-ink-dim">
         No claims yet. Start a session from the{" "}
@@ -76,7 +93,7 @@ export function Explorer({ filters, data, titles }: Props) {
           </Link>
         </p>
       ) : (
-        <ClaimList items={items} shows={data.shows} labels={labels} titles={titles} filters={filters} onOpen={setOpen} />
+        <ClaimList items={items} shows={data.shows} labels={labels} titles={titles} filters={filters} onOpen={openClaim} />
       )}
       {next !== null && (
         <div className="mt-6 flex flex-col items-center gap-2">
@@ -91,13 +108,13 @@ export function Explorer({ filters, data, titles }: Props) {
           {more.kind === "error" && <p className="text-bad">{more.message}</p>}
         </div>
       )}
-      <p className="mt-8 text-center text-xs text-ink-faint">
+      <p className="mt-8 hidden text-center text-xs text-ink-faint sm:block">
         <kbd>/</kbd> search · <kbd>j</kbd> <kbd>k</kbd> move · <kbd>enter</kbd> open the call · <kbd>esc</kbd> close
       </p>
       <AuditDrawer
         target={open && { callId: open.call_id, claimId: open.id }}
         speakers={open ? (speakers[open.session_id] ?? []) : []}
-        onClose={() => setOpen(null)}
+        onClose={closeClaim}
       />
     </>
   );

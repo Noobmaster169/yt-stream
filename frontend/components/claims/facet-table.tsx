@@ -113,7 +113,7 @@ function FacetRow({ row, max, filters, filterKey }: { row: Row; max: number; fil
     >
       <Link
         href={claimsHref(toggle(filters, filterKey, row.value))}
-        aria-pressed={active}
+        aria-current={active ? "true" : undefined}
         title={active ? "remove this filter" : "show only these claims"}
         className={`truncate ${FOCUS} ${active ? "text-accent" : "text-ink hover:text-accent"}`}
       >
@@ -130,7 +130,8 @@ function FacetRow({ row, max, filters, filterKey }: { row: Row; max: number; fil
             </span>
           ) : (
             <Link key={polarity} href={withLean(polarity)} title={`${n} ${polarity}`} className={`w-9 hover:underline ${TONE_TEXT[tone]} ${FOCUS}`}>
-              {glyph}
+              <span aria-hidden>{glyph}</span>
+              <span className="sr-only">{polarity} </span>
               {n}
             </Link>
           );

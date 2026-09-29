@@ -17,7 +17,7 @@ type Props = {
   labels: Record<string, string>;
   titles: Record<string, VideoTitle>;
   filters: ClaimFilters;
-  onOpen: (claim: ClaimHit) => void;
+  onOpen: (claim: ClaimHit, row: HTMLElement) => void;
 };
 
 /** Claims under the show they came from, newest show first, each show read in stream order like show notes. */
@@ -43,7 +43,7 @@ export function ClaimList({ items, shows, labels, titles, filters, onOpen }: Pro
                   </Link>
                 )}
                 <Link href={`/session/${group.sessionId}`} className={`text-ink-dim hover:text-accent ${FOCUS}`}>
-                  open session ↗
+                  open session
                 </Link>
               </span>
             </header>
@@ -59,7 +59,7 @@ export function ClaimList({ items, shows, labels, titles, filters, onOpen }: Pro
   );
 }
 
-function ClaimRow({ claim, videoId, q, index, onOpen }: { claim: ClaimHit; videoId: string | null; q: string; index: number; onOpen: (c: ClaimHit) => void }) {
+function ClaimRow({ claim, videoId, q, index, onOpen }: { claim: ClaimHit; videoId: string | null; q: string; index: number; onOpen: Props["onOpen"] }) {
   const { glyph, label, tone } = polarityGlyph(claim.polarity);
   const watch = watchUrl(videoId, claim.t0);
   return (
@@ -68,12 +68,13 @@ function ClaimRow({ claim, videoId, q, index, onOpen }: { claim: ClaimHit; video
       <button
         type="button"
         data-row-index={index}
-        onClick={() => onOpen(claim)}
+        onClick={(event) => onOpen(claim, event.currentTarget)}
         className={`-mx-2 -my-1 min-w-0 rounded px-2 py-1 text-left hover:bg-panel ${FOCUS} focus:bg-panel`}
       >
         <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
-          <span className={`text-sm ${TONE_TEXT[tone]}`} title={label} aria-label={label}>
-            {glyph}
+          <span className={`text-sm ${TONE_TEXT[tone]}`} title={label}>
+            <span aria-hidden>{glyph}</span>
+            <span className="sr-only">{label}</span>
           </span>
           {claim.speaker.name ? (
             <span className="text-ink-dim">

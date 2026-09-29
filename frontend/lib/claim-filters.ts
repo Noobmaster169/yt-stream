@@ -19,7 +19,7 @@ export const EMPTY_FILTERS: ClaimFilters = { q: "", topic: [], speaker: [], pola
 
 const UUID = z.uuid();
 /** The backend refuses a longer q (backend/src/contracts.ts ClaimSearchQuery). */
-const Q_MAX = 200;
+export const Q_MAX = 200;
 const KEEP: Record<FilterKey, (v: string) => boolean> = {
   topic: (v) => v.length > 0,
   speaker: (v) => v.length > 0,

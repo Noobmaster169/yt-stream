@@ -21,7 +21,12 @@ export default async function ClaimsPage({ searchParams }: PageProps<"/claims">)
     return (
       <>
         <Nav current="claims" />
-        <p className="px-4 py-3 text-bad">{error instanceof Error ? error.message : String(error)}</p>
+        <main className="mx-auto max-w-7xl px-4 pb-16">
+          <div className="pt-4">
+            <SearchBox filters={filters} />
+          </div>
+          <p className="py-3 text-bad">{error instanceof Error ? error.message : String(error)}</p>
+        </main>
       </>
     );
   }
@@ -34,7 +39,7 @@ export default async function ClaimsPage({ searchParams }: PageProps<"/claims">)
         <div className="pt-4">
           <SearchBox filters={filters} />
         </div>
-        <Explorer key={query} filters={filters} data={data} titles={titles} />
+        <Explorer key={`${query}@${data.as_of}`} filters={filters} data={data} titles={titles} />
       </main>
     </>
   );

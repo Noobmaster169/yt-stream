@@ -35,7 +35,7 @@ export function StatusBar({ state }: { state: SessionState }) {
       <span className="text-ink-faint">{session.models.asr ?? ""}</span>
       {diarModel && <span className="text-ink-faint">{diarModel}</span>}
       <Link href={`/claims?session=${session.id}`} className={`text-ink-dim hover:text-accent ${session.status === "stopped" ? "ml-auto" : ""}`}>
-        claims ↗
+        claims
       </Link>
       {session.status !== "stopped" && (
         <form action={stopSessionAction} className="ml-auto">

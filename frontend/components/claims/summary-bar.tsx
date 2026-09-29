@@ -48,23 +48,29 @@ export function SummaryBar({ filters, data, labels }: { filters: ClaimFilters; d
                 title={label}
                 className={`flex items-baseline gap-1.5 border-l border-line px-3 py-1 first:border-l-0 ${FOCUS} ${on ? "bg-panel-raised text-ink" : "text-ink-dim hover:bg-panel hover:text-ink"}`}
               >
-                {glyph ? <span className={TONE_TEXT[glyph.tone]}>{glyph.glyph}</span> : <span>all</span>}
+                {glyph ? (
+                  <span aria-hidden className={TONE_TEXT[glyph.tone]}>
+                    {glyph.glyph}
+                  </span>
+                ) : (
+                  <span>all</span>
+                )}
+                {/* The glyph is hidden, so its segment is named here; "all" already says so in plain text. */}
+                {glyph && <span className="sr-only">{label} </span>}
                 {count !== null && <span className="tabular-nums text-ink-faint">{count}</span>}
-                <span className="sr-only">{label}</span>
               </Link>
             );
           })}
         </div>
         <Link
           href={claimsHref({ ...filters, all: !filters.all })}
-          role="checkbox"
-          aria-checked={filters.all}
           className={`flex items-center gap-2 text-ink-dim hover:text-ink ${FOCUS}`}
         >
           <span aria-hidden className={`flex h-4 w-4 items-center justify-center rounded-sm border ${filters.all ? "border-accent text-accent" : "border-line"}`}>
             {filters.all ? "✓" : ""}
           </span>
           include unverified and duplicates
+          <span className="sr-only">{filters.all ? " (on)" : " (off)"}</span>
         </Link>
       </div>
       {active.length > 0 && (
