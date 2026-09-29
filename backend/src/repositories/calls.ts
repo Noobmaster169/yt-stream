@@ -86,3 +86,9 @@ export function toSummary(call: LlmCall, claimCount: number = call.claim_count):
   const { input: _input, output: _output, parsed: _parsed, ...summary } = call;
   return { ...summary, claim_count: claimCount };
 }
+
+/** What a session's calls cost so far, as the proxy reports it; a failed call has no cost and adds nothing. */
+export async function totalCost(db: Queryable, sessionId: string): Promise<number> {
+  const { rows } = await db.query<{ total: number }>(`select coalesce(sum(cost_usd), 0)::float8 as total from llm_calls where session_id = $1`, [sessionId]);
+  return rows[0]?.total ?? 0;
+}

@@ -24,6 +24,7 @@ export async function buildSnapshot(db: Queryable, hub: Hub, session: Session): 
     speakers: await speakers.list(db, session.id),
     claims: await claims.latest(db, session.id, SNAPSHOT_CLAIMS),
     calls: await calls.latest(db, session.id, SNAPSHOT_CALLS),
+    cost_usd: await calls.totalCost(db, session.id),
     seq,
   };
 }

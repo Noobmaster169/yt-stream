@@ -1,4 +1,4 @@
-import { Claim, type ClaimStatus, type Polarity } from "../contracts";
+import { Claim, type ClaimStatus, type Polarity, TopicCount } from "../contracts";
 import type { Queryable } from "../db";
 
 interface Row {
@@ -70,4 +70,19 @@ export async function latest(db: Queryable, sessionId: string, n: number): Promi
 export async function forCall(db: Queryable, callId: number): Promise<Claim[]> {
   const { rows } = await db.query<Row>(`select ${COLUMNS} from claims where call_id = $1 order by id asc`, [callId]);
   return rows.map(toClaim);
+}
+
+/**
+ * How often each topic came up among the claims timed in a range. Duplicates would count one assertion twice, and an
+ * unverified claim has no time, so neither counts; the feed still lists both.
+ */
+export async function topicCounts(db: Queryable, sessionId: string, range: { from: number; to: number; limit?: number }): Promise<TopicCount[]> {
+  const { rows } = await db.query<{ topic: string; count: number }>(
+    `select lower(topic) as topic, count(*)::int as count
+     from claims, unnest(topics) as topic
+     where session_id = $1 and status <> 'duplicate' and t0 >= $2 and t0 <= $3
+     group by lower(topic) order by count desc, topic asc limit $4`,
+    [sessionId, range.from, range.to, range.limit ?? 20],
+  );
+  return rows.map((row) => TopicCount.parse(row));
 }

@@ -121,13 +121,38 @@ export const Speaker = z.object({
   last_seen_t: z.number(),
   talk_s: z.number(),
   merged_into: z.string().nullable(),
+  name: z.string().nullable(),
+  role: z.string().nullable(),
+  name_confidence: z.number().nullable(),
+  name_quote: z.string().nullable(),
+  name_call_id: z.number().nullable(),
 });
 export type Speaker = z.infer<typeof Speaker>;
 
 export const WindowRecord = z.object({ id: z.number(), t0: z.number(), t1: z.number(), gpu_ms: z.number(), matches: z.array(Match) });
 export type WindowRecord = z.infer<typeof WindowRecord>;
 
-export const SpeakerDetail = z.object({ speaker: Speaker, windows: z.array(WindowRecord) });
+export const ProposalStatus = z.enum(["accepted", "rejected"]);
+export type ProposalStatus = z.infer<typeof ProposalStatus>;
+
+// One name the model proposed for a speaker, and what the judge made of it (backend/src/pipeline/naming.ts).
+export const NameProposal = z.object({
+  id: z.number(),
+  session_id: z.string(),
+  call_id: z.number(),
+  speaker_id: z.string(),
+  name: z.string(),
+  role: z.string().nullable(),
+  confidence: z.number(),
+  quote: z.string(),
+  quote_verified: z.boolean(),
+  status: ProposalStatus,
+  reason: z.string().nullable(),
+  created_at: z.string(),
+});
+export type NameProposal = z.infer<typeof NameProposal>;
+
+export const SpeakerDetail = z.object({ speaker: Speaker, windows: z.array(WindowRecord), proposals: z.array(NameProposal) });
 export type SpeakerDetail = z.infer<typeof SpeakerDetail>;
 
 export const TurnsUpdate = z.object({ window: DiarWindow, turns: z.array(Turn) });
@@ -179,7 +204,7 @@ export type CallSummary = z.infer<typeof CallSummary>;
 export const LlmCall = CallSummary.extend({ input: z.string(), output: z.string().nullable(), parsed: z.unknown() });
 export type LlmCall = z.infer<typeof LlmCall>;
 
-export const CallDetail = z.object({ call: LlmCall, claims: z.array(Claim) });
+export const CallDetail = z.object({ call: LlmCall, claims: z.array(Claim), proposals: z.array(NameProposal) });
 export type CallDetail = z.infer<typeof CallDetail>;
 
 // Extraction settings, read out of session.config so a replay can change them without a deploy. Unknown keys are ignored.
@@ -193,6 +218,23 @@ export const ExtractConfig = z.object({
   extract_prompt: z.string().regex(/^v\d+$/).default("v1"),
 });
 export type ExtractConfig = z.infer<typeof ExtractConfig>;
+
+// Naming settings, read out of session.config like ExtractConfig. Unknown keys are ignored.
+export const NameConfig = z.object({
+  name: z.boolean().default(true),
+  name_interval_s: z.number().min(5).default(60), // each tick is a model call when anyone is unnamed; faster than this buys nothing
+  name_window_s: z.number().positive().default(180),
+  name_floor: z.number().min(0).max(1).default(0.7),
+  name_model: z.string().min(1).default("haiku"),
+  name_prompt: z.string().regex(/^v\d+$/).default("v1"),
+});
+export type NameConfig = z.infer<typeof NameConfig>;
+
+export const TopicCount = z.object({ topic: z.string(), count: z.number() });
+export type TopicCount = z.infer<typeof TopicCount>;
+
+export const Topics = z.object({ from: z.number(), to: z.number(), topics: z.array(TopicCount) });
+export type Topics = z.infer<typeof Topics>;
 
 export const CreateSessionBody = z
   .object({
@@ -211,6 +253,7 @@ export const Snapshot = z.object({
   speakers: z.array(Speaker),
   claims: z.array(Claim),
   calls: z.array(CallSummary),
+  cost_usd: z.number(),
   seq: z.number(),
 });
 export type Snapshot = z.infer<typeof Snapshot>;

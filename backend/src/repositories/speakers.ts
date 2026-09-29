@@ -7,10 +7,18 @@ interface Row {
   last_seen_t: number;
   talk_s: number;
   merged_into: string | null;
+  name: string | null;
+  role: string | null;
+  name_confidence: number | null;
+  name_quote: string | null;
+  name_call_id: string | null;
 }
 
-const COLUMNS = "speaker_id, first_seen_t, last_seen_t, talk_s, merged_into";
-const toSpeaker = (row: Row): Speaker => Speaker.parse(row);
+const COLUMNS = "speaker_id, first_seen_t, last_seen_t, talk_s, merged_into, name, role, name_confidence, name_quote, name_call_id";
+// The same columns read off the `s` alias of a self join.
+const S_COLUMNS = COLUMNS.split(", ").map((c) => `s.${c}`).join(", ");
+// bigint comes back as a string from pg.
+const toSpeaker = (row: Row): Speaker => Speaker.parse({ ...row, name_call_id: row.name_call_id === null ? null : Number(row.name_call_id) });
 
 export async function upsert(
   db: Queryable,
@@ -34,6 +42,37 @@ export async function markMerged(db: Queryable, sessionId: string, speakerId: st
   const { rows } = await db.query<Row>(
     `update speakers set merged_into = $3 where session_id = $1 and speaker_id = $2 returning ${COLUMNS}`,
     [sessionId, speakerId, into],
+  );
+  return rows[0] ? toSpeaker(rows[0]) : null;
+}
+
+export interface NewName {
+  name: string;
+  role: string | null;
+  confidence: number;
+  quote: string;
+  callId: number;
+}
+
+/** Writes an accepted proposal onto the speaker. The judge has already decided it beats the name held; null for an unknown speaker. */
+export async function setName(db: Queryable, sessionId: string, speakerId: string, input: NewName): Promise<Speaker | null> {
+  const { rows } = await db.query<Row>(
+    `update speakers set name = $3, role = $4, name_confidence = $5, name_quote = $6, name_call_id = $7
+     where session_id = $1 and speaker_id = $2 returning ${COLUMNS}`,
+    [sessionId, speakerId, input.name, input.role, input.confidence, input.quote, input.callId],
+  );
+  return rows[0] ? toSpeaker(rows[0]) : null;
+}
+
+/** On a merge the survivor takes the absorbed speaker's name when it is the more confident one. Null when nothing changed. */
+export async function inheritName(db: Queryable, sessionId: string, from: string, into: string): Promise<Speaker | null> {
+  const { rows } = await db.query<Row>(
+    `update speakers s set name = f.name, role = f.role, name_confidence = f.name_confidence, name_quote = f.name_quote, name_call_id = f.name_call_id
+     from speakers f
+     where s.session_id = $1 and s.speaker_id = $3 and f.session_id = $1 and f.speaker_id = $2
+       and f.name is not null and (s.name is null or f.name_confidence > s.name_confidence)
+     returning ${S_COLUMNS}`,
+    [sessionId, from, into],
   );
   return rows[0] ? toSpeaker(rows[0]) : null;
 }

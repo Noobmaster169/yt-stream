@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { CallSummary, Claim, CreateSessionBody, ExtractConfig, LiveEvent, Snapshot, SpeechEvent } from "../src/contracts";
+import { CallSummary, Claim, CreateSessionBody, ExtractConfig, LiveEvent, NameConfig, NameProposal, Snapshot, SpeechEvent } from "../src/contracts";
 
 test("SpeechEvent parses what speech sends and rejects the rest", () => {
   const segment = SpeechEvent.parse({ type: "asr.segment", t0: 1, t1: 2, text: "hi", words: [{ w: "hi", t0: 1, t1: 2, p: 0.9 }] });
@@ -68,4 +68,27 @@ test("claim and call events parse and the snapshot carries both lists", () => {
   expect(LiveEvent.parse({ seq: 1, type: "claims.new", data: [claim] }).type).toBe("claims.new");
   expect(LiveEvent.parse({ seq: 2, type: "call", data: call }).type).toBe("call");
   expect(Snapshot.safeParse({ session: {}, segments: [], health: null, speakers: [], seq: 0 }).success).toBe(false);
+});
+
+test("NameConfig fills every default from an empty session config and rejects bad values", () => {
+  expect(NameConfig.parse({})).toEqual({ name: true, name_interval_s: 60, name_window_s: 180, name_floor: 0.7, name_model: "haiku", name_prompt: "v1" });
+  expect(NameConfig.safeParse({ name_floor: 1.5 }).success).toBe(false);
+  expect(NameConfig.safeParse({ name_interval_s: 1 }).success).toBe(false);
+  expect(NameConfig.safeParse({ name_prompt: "latest" }).success).toBe(false);
+});
+
+test("a proposal parses, and the snapshot needs the session cost", () => {
+  const proposal = {
+    id: 1, session_id: "s", call_id: 2, speaker_id: "S3", name: "Cathie Wood", role: null, confidence: 0.9,
+    quote: "joining us is Cathie Wood", quote_verified: true, status: "accepted", reason: null, created_at: "2026-09-29T00:00:00.000Z",
+  };
+  expect(NameProposal.parse(proposal)).toEqual(proposal);
+  expect(NameProposal.safeParse({ ...proposal, status: "maybe" }).success).toBe(false);
+  const session = {
+    id: "s", source_url: null, source_file: "x.wav", video_id: null, status: "live", started_at: null, stopped_at: null,
+    config: {}, models: {}, error: null, created_at: "2026-09-29T00:00:00.000Z",
+  };
+  const snapshot = { session, segments: [], health: null, speakers: [], claims: [], calls: [], seq: 0 };
+  expect(Snapshot.safeParse(snapshot).success).toBe(false);
+  expect(Snapshot.parse({ ...snapshot, cost_usd: 0.25 }).cost_usd).toBe(0.25);
 });
