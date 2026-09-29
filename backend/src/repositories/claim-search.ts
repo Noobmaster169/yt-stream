@@ -1,6 +1,8 @@
-import { ClaimHit, type ClaimSearch, type ClaimSearchQuery, type Lean, Polarity, Speaker, type SpeakerFacet, type TopicFacet } from "../contracts";
+import { ClaimHit, type ClaimSearch, type ClaimSearchQuery, type Lean, Polarity, type Speaker, type SpeakerFacet, type TopicFacet } from "../contracts";
 import type { Queryable } from "../db";
 import { videoIdFromUrl } from "../lib/youtube-id";
+import * as claimRepo from "./claims";
+import * as speakerRepo from "./speakers";
 
 /** The speaker filter value for claims whose resolved speaker has no name, or that have no speaker at all. */
 export const UNNAMED = "(unnamed)";
@@ -79,19 +81,12 @@ const byCount = <T>(label: (x: T) => string | null) => (a: T & { count: number }
 const top = (counts: Map<string, number>, n: number): string[] =>
   [...counts].map(([value, count]) => ({ value, count })).sort(byCount<{ value: string }>((x) => x.value)).slice(0, n).map((x) => x.value);
 
-interface HitRow {
-  id: string; session_id: string; call_id: string; speaker_id: string | null; t0: number | null; t1: number | null; claim: string;
-  topics: string[]; polarity: string; quote: string; quote_verified: boolean; status: string; created_at: Date;
+interface HitRow extends claimRepo.Row {
   survivor_id: string | null; speaker_name: string | null; speaker_role: string | null;
 }
 
 const toHit = (row: HitRow): ClaimHit =>
-  ClaimHit.parse({
-    id: Number(row.id), session_id: row.session_id, call_id: Number(row.call_id), speaker_id: row.speaker_id, t0: row.t0, t1: row.t1,
-    claim: row.claim, topics: row.topics, polarity: row.polarity, quote: row.quote, quote_verified: row.quote_verified,
-    status: row.status, created_at: row.created_at.toISOString(),
-    speaker: { id: row.survivor_id, name: row.speaker_name, role: row.speaker_role },
-  });
+  ClaimHit.parse({ ...claimRepo.toClaim(row), speaker: { id: row.survivor_id, name: row.speaker_name, role: row.speaker_role } });
 
 export async function search(db: Queryable, query: ClaimSearchQuery): Promise<ClaimSearch> {
   const asOf = query.as_of ?? (await db.query<{ max: string | null }>("select max(id) as max from claims")).rows[0]?.max ?? null;
@@ -155,20 +150,9 @@ export async function search(db: Queryable, query: ClaimSearchQuery): Promise<Cl
     .map((r) => ({ name: r.name, count: r.count, lean: toLean(r), topics: top(speakerTopics.get(r.name) ?? new Map(), 3) }))
     .sort(byCount<SpeakerFacet>((x) => x.name));
 
-  const pageSessions = [...new Set(items.map((i) => i.session_id))];
+  // A page spans a handful of sessions, so one list per session is cheap.
   const session_speakers: Record<string, Speaker[]> = {};
-  if (pageSessions.length) {
-    const { rows } = await db.query(
-      `select session_id, speaker_id, first_seen_t, last_seen_t, talk_s, merged_into, name, role, name_confidence, name_quote, name_call_id
-       from speakers where session_id = any($1::uuid[]) order by session_id, speaker_id`,
-      [pageSessions],
-    );
-    for (const row of rows) {
-      const list = (session_speakers[row.session_id] ??= []);
-      list.push(Speaker.parse({ ...row, name_call_id: row.name_call_id === null ? null : Number(row.name_call_id) }));
-    }
-    for (const list of Object.values(session_speakers)) list.sort((a, b) => a.speaker_id.localeCompare(b.speaker_id, "en", { numeric: true }));
-  }
+  for (const id of new Set(items.map((i) => i.session_id))) session_speakers[id] = await speakerRepo.list(db, id);
 
   const next = query.offset + items.length;
   return {

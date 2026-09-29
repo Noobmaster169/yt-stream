@@ -1,7 +1,7 @@
 import { Claim, type ClaimStatus, type Polarity, TopicCount } from "../contracts";
 import type { Queryable } from "../db";
 
-interface Row {
+export interface Row {
   id: string;
   session_id: string;
   call_id: string;
@@ -19,7 +19,7 @@ interface Row {
 
 const COLUMNS = "id, session_id, call_id, speaker_id, t0, t1, claim, topics, polarity, quote, quote_verified, status, created_at";
 // bigserial and bigint come back as strings from pg.
-const toClaim = (row: Row): Claim => Claim.parse({ ...row, id: Number(row.id), call_id: Number(row.call_id), created_at: row.created_at.toISOString() });
+export const toClaim = (row: Row): Claim => Claim.parse({ ...row, id: Number(row.id), call_id: Number(row.call_id), created_at: row.created_at.toISOString() });
 
 export interface NewClaim {
   speakerId: string | null;
