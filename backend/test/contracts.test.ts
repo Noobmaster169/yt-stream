@@ -85,7 +85,7 @@ test("a proposal parses, and the snapshot needs the session cost", () => {
   expect(NameProposal.parse(proposal)).toEqual(proposal);
   expect(NameProposal.safeParse({ ...proposal, status: "maybe" }).success).toBe(false);
   const session = {
-    id: "s", source_url: null, source_file: "x.wav", video_id: null, status: "live", started_at: null, stopped_at: null,
+    id: "s", source_url: null, source_file: "x.wav", replay_of: null, video_id: null, status: "live", started_at: null, stopped_at: null,
     config: {}, models: {}, error: null, created_at: "2026-09-29T00:00:00.000Z",
   };
   const snapshot = { session, segments: [], health: null, speakers: [], claims: [], calls: [], seq: 0 };

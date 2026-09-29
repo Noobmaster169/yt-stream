@@ -72,6 +72,7 @@ export const StartMessage = z.object({
   session_id: z.string(),
   url: z.string().optional(),
   file: z.string().optional(),
+  replay_of: z.string().optional(),
   speed: z.number().optional(),
   config: SessionConfig,
 });
@@ -84,6 +85,7 @@ export const Session = z.object({
   id: z.string(),
   source_url: z.string().nullable(),
   source_file: z.string().nullable(),
+  replay_of: z.string().nullable(),
   video_id: z.string().nullable(),
   status: SessionStatus,
   started_at: z.string().nullable(),
@@ -298,6 +300,10 @@ export const CreateSessionBody = z
   })
   .refine((body) => (body.url === undefined) !== (body.file === undefined), { message: "exactly one of url or file" });
 export type CreateSessionBody = z.infer<typeof CreateSessionBody>;
+
+// A null config value removes the key from the original's config, so the replay falls back to the default.
+export const ReplayBody = z.object({ config: SessionConfig.optional(), speed: z.number().nonnegative().optional() });
+export type ReplayBody = z.infer<typeof ReplayBody>;
 
 export const Snapshot = z.object({
   session: Session,

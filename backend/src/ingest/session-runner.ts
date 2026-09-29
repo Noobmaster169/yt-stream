@@ -103,10 +103,13 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
   async function connectSession(session: Session): Promise<Session> {
     const sessionId = session.id;
     const speed = session.config.speed;
+    // A replay's url is kept for the page's embed; speech reads the stored recording instead.
+    const replayOf = session.replay_of ?? undefined;
     const start: StartMessage = {
       session_id: sessionId,
-      url: session.source_url ?? undefined,
-      file: session.source_file ?? undefined,
+      url: replayOf ? undefined : (session.source_url ?? undefined),
+      file: replayOf ? undefined : (session.source_file ?? undefined),
+      replay_of: replayOf,
       speed: typeof speed === "number" ? speed : undefined,
       config: session.config,
     };

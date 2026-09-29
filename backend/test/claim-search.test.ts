@@ -166,3 +166,18 @@ test("nothing matching answers empty facets", async () => {
     expect(r.lean).toEqual({ bullish: 0, bearish: 0, neutral: 0, none: 0 });
   });
 });
+
+test("a replay's claims count nowhere", async () => {
+  await inRollback(async (tx) => {
+    const orig = await sessions.create(tx, { sourceUrl: "https://www.youtube.com/watch?v=CCCCCCCCCCC", sourceFile: null, config: {} });
+    const replay = await sessions.create(tx, { sourceUrl: orig.source_url, sourceFile: null, config: {}, replayOf: orig.id });
+    for (const s of [orig, replay]) {
+      const c = await calls.insert(tx, s.id, call);
+      await claims.insertMany(tx, s.id, c.id, [claim({ speaker: null, t0: 5, topics: ["oil"], polarity: "neutral", claim: "Oil climbs" })]);
+    }
+    // Scoped to these two sessions: other suites leave committed oil claims in the test database.
+    const result = await search(tx, ClaimSearchQuery.parse({ session: [orig.id, replay.id], topic: ["oil"] }));
+    expect(result.total).toBe(1);
+    expect(result.shows.map((s) => s.session_id)).toEqual([orig.id]);
+  });
+});
