@@ -39,14 +39,16 @@ export async function replaySessionAction(_prev: ReplayState, formData: FormData
   const raw = formData.get("config");
   if (typeof id !== "string" || typeof raw !== "string" || !Number.isFinite(speed)) return { error: "Incomplete form" };
   let config: unknown;
+  let original: unknown;
   try {
     config = raw.trim() === "" ? {} : JSON.parse(raw);
+    original = JSON.parse(String(formData.get("original") ?? "{}"));
   } catch {
     return { error: "Config is not valid JSON" };
   }
   if (typeof config !== "object" || config === null || Array.isArray(config)) return { error: "Config must be a JSON object" };
+  if (typeof original !== "object" || original === null) return { error: "Incomplete form" };
   // The box starts as the original's config, so a key deleted from it goes back to its default (null removes it).
-  const original = JSON.parse(String(formData.get("original") ?? "{}")) as Record<string, unknown>;
   const overrides: Record<string, unknown> = { ...(config as Record<string, unknown>) };
   for (const key of Object.keys(original)) if (!(key in overrides)) overrides[key] = null;
   let replay: string;
