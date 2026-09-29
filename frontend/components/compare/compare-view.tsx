@@ -5,17 +5,18 @@ import { useMemo, useState } from "react";
 
 import { AuditDrawer } from "@/components/session/audit-drawer";
 import type { Claim, Snapshot } from "@/lib/api/schemas";
-import { type ClaimPair, configDiff, formatSetting, matchClaims, pairT0, sameAudio, speakerRuns } from "@/lib/compare";
+import { type ClaimPair, configDiff, formatSetting, matchClaims, pairT0, sameAudio, type SpeakerRun } from "@/lib/compare";
 import { formatT } from "@/lib/format";
 import { speakerLabeller } from "@/lib/speaker-names";
-import { speakerResolver } from "@/lib/session-state";
 
 import { SpeakerStrip, TimeAxis } from "./speaker-strip";
 
 type Side = "a" | "b";
 type Filter = "all" | "matched" | "a" | "b";
 type Target = { side: Side; callId: number; claimId: number };
-type Props = { a: Snapshot; b: Snapshot; titles: { a: string; b: string } };
+/** A session in full: every claim, and the speaker runs over every segment (the snapshot holds only the newest). */
+export type CompareSide = Pick<Snapshot, "session" | "speakers" | "cost_usd"> & { claims: Claim[]; runs: SpeakerRun[]; endS: number };
+type Props = { a: CompareSide; b: CompareSide; titles: { a: string; b: string } };
 
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 const FILTERS: { key: Filter; label: string }[] = [
@@ -27,7 +28,6 @@ const FILTERS: { key: Filter; label: string }[] = [
 
 const kindOf = (pair: ClaimPair): Exclude<Filter, "all"> => (pair.a && pair.b ? "matched" : pair.a ? "a" : "b");
 const TAG: Record<Exclude<Filter, "all">, string> = { matched: "matched", a: "only A", b: "only B" };
-const lastT1 = (s: Snapshot) => s.segments.at(-1)?.t1 ?? 0;
 
 /** Two runs over the same audio side by side, so what a settings change did to speakers and claims is plain to see. */
 export function CompareView({ a, b, titles }: Props) {
@@ -43,11 +43,8 @@ export function CompareView({ a, b, titles }: Props) {
   const groups = useMemo(() => byMinute(filter === "all" ? pairs : pairs.filter((p) => kindOf(p) === filter)), [pairs, filter]);
 
   const labels = useMemo(() => ({ a: speakerLabeller(a.speakers), b: speakerLabeller(b.speakers) }), [a.speakers, b.speakers]);
-  const runs = useMemo(
-    () => ({ a: speakerRuns(a.segments, speakerResolver(a.speakers)), b: speakerRuns(b.segments, speakerResolver(b.speakers)) }),
-    [a.segments, a.speakers, b.segments, b.speakers],
-  );
-  const durationS = Math.max(lastT1(a), lastT1(b), 1);
+  const runs = { a: a.runs, b: b.runs };
+  const durationS = Math.max(a.endS, b.endS, 1);
   const changes = configDiff(a.session.config, b.session.config);
 
   return (
@@ -56,8 +53,8 @@ export function CompareView({ a, b, titles }: Props) {
 
       <section className="space-y-3">
         <div className="grid gap-4 sm:grid-cols-2">
-          <SideHeader side="A" snapshot={a} title={titles.a} />
-          <SideHeader side="B" snapshot={b} title={titles.b} />
+          <SideHeader side="A" data={a} title={titles.a} />
+          <SideHeader side="B" data={b} title={titles.b} />
         </div>
         <div className="rounded border border-line bg-panel px-3 py-2 text-sm">
           <h2 className="text-xs text-ink-faint">settings</h2>
@@ -134,14 +131,14 @@ function byMinute(pairs: ClaimPair[]): { minute: number | null; pairs: ClaimPair
   return groups;
 }
 
-function SideHeader({ side, snapshot, title }: { side: "A" | "B"; snapshot: Snapshot; title: string }) {
-  const { session, speakers, claims } = snapshot;
+function SideHeader({ side, data, title }: { side: "A" | "B"; data: CompareSide; title: string }) {
+  const { session, speakers, claims } = data;
   const live = speakers.filter((s) => s.merged_into === null);
   const facts = [
     new Date(session.created_at).toLocaleString(),
     session.status,
     Object.values(session.models).join(", "),
-    `$${snapshot.cost_usd.toFixed(2)}`,
+    `$${data.cost_usd.toFixed(2)}`,
   ].filter(Boolean);
   return (
     <div className="min-w-0 space-y-1">
