@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { Polarity } from "./api/schemas";
 
 /** The filters of the claims explorer, as the URL carries them. The backend's GET /claims takes the same keys. */
@@ -15,12 +17,14 @@ export interface ClaimFilters {
 
 export const EMPTY_FILTERS: ClaimFilters = { q: "", topic: [], speaker: [], polarity: [], session: [], all: false };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = z.uuid();
+/** The backend refuses a longer q (backend/src/contracts.ts ClaimSearchQuery). */
+const Q_MAX = 200;
 const KEEP: Record<FilterKey, (v: string) => boolean> = {
   topic: (v) => v.length > 0,
   speaker: (v) => v.length > 0,
   polarity: (v) => Polarity.safeParse(v).success,
-  session: (v) => UUID.test(v),
+  session: (v) => UUID.safeParse(v).success,
 };
 
 const values = (raw: string | string[] | undefined): string[] => (raw === undefined ? [] : Array.isArray(raw) ? raw : [raw]).map((v) => v.trim());
@@ -29,7 +33,7 @@ const clean = (key: FilterKey, raw: string[]): string[] => [...new Set(raw.filte
 /** Lenient on purpose: a hand-edited URL with a bad value renders without that value instead of failing the page. */
 export function parseFilters(sp: Record<string, string | string[] | undefined>): ClaimFilters {
   return {
-    q: values(sp.q)[0] ?? "",
+    q: (values(sp.q)[0] ?? "").slice(0, Q_MAX),
     topic: clean("topic", values(sp.topic)),
     speaker: clean("speaker", values(sp.speaker)),
     polarity: clean("polarity", values(sp.polarity)) as Polarity[],

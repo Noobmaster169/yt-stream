@@ -11,6 +11,11 @@ test("parse reads single and repeated values, and drops what the backend would r
   expect(parseFilters({ all: "yes", topic: "" })).toEqual(EMPTY_FILTERS);
 });
 
+test("parse cuts q and drops sessions that are not RFC UUIDs, as the backend would refuse them", () => {
+  expect(parseFilters({ q: ` ${"x".repeat(250)} ` }).q).toBe("x".repeat(200));
+  expect(parseFilters({ session: [SID, "11111111-1111-1111-1111-111111111111"] }).session).toEqual([SID]);
+});
+
 test("toQuery is stable, encodes, and carries paging", () => {
   const f = { ...EMPTY_FILTERS, q: "a&b", topic: ["rates", "oil"], speaker: [UNNAMED], all: true };
   expect(toQuery(f)).toBe("q=a%26b&topic=rates&topic=oil&speaker=%28unnamed%29&all=1");
