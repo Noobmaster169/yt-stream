@@ -28,7 +28,7 @@ export interface NamerDeps {
 export function createNamer(deps: NamerDeps): Loop {
   const { db, hub, sessionId, llm, config } = deps;
   const prompt = { ...loadPrompt("name", config.name_prompt), model: config.name_model };
-  // A stalled stream must not buy the same answer every minute.
+  // Boundaries that pass with no new speech would each ask about the same window again; one answer per window.
   let answeredT1: number | null = null;
 
   async function run(upTo: number): Promise<void> {
