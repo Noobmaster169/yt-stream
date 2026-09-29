@@ -9,7 +9,7 @@ import { selectNameWindow } from "../pipeline/naming";
 import type { Hub } from "../realtime/hub";
 import * as segments from "../repositories/segments";
 import * as speakers from "../repositories/speakers";
-import { createLoop, type Loop, type LoopFactory, type Timers } from "./loop";
+import { createLoop, type Loop, type LoopFactory } from "./loop";
 
 const log = childLogger({ module: "namer" });
 
@@ -22,23 +22,23 @@ export interface NamerDeps {
   sessionId: string;
   llm: LlmClient;
   config: NameConfig;
-  timers?: Timers;
 }
 
-/** One per live session: every interval, when someone in the last few minutes has no name, the model is asked who they are. */
+/** One per live session: every interval of stream time, when someone in the last few minutes has no name, the model is asked who they are. */
 export function createNamer(deps: NamerDeps): Loop {
   const { db, hub, sessionId, llm, config } = deps;
   const prompt = { ...loadPrompt("name", config.name_prompt), model: config.name_model };
   // A stalled stream must not buy the same answer every minute.
   let answeredT1: number | null = null;
 
-  async function run(): Promise<void> {
+  async function run(upTo: number): Promise<void> {
     try {
-      const [last] = await segments.latest(db, sessionId, 1);
+      const last = await segments.lastUpTo(db, sessionId, upTo);
       if (!last) return;
       const from = Math.max(0, last.t1 - config.name_window_s - SEGMENT_MARGIN_S);
       const roster = await speakers.list(db, sessionId);
-      const window = selectNameWindow(segmentsToLines(await segments.list(db, sessionId, { from })), roster, config);
+      const recent = (await segments.list(db, sessionId, { from, to: last.t1 })).filter((s) => s.t1 <= upTo);
+      const window = selectNameWindow(segmentsToLines(recent), roster, config);
       if (!window || window.t1 === answeredT1) return;
       const result = await runNaming({ db, llm, sessionId, prompt, floor: config.name_floor }, window, roster);
       hub.publish(sessionId, { type: "call", data: result.call });
@@ -50,7 +50,7 @@ export function createNamer(deps: NamerDeps): Loop {
   }
 
   // No final run: a name found after the stop would help nobody, and it would cost a call.
-  return createLoop(run, { intervalS: config.name_interval_s, finalRun: false, timers: deps.timers });
+  return createLoop(run, { intervalS: config.name_interval_s, finalRun: false });
 }
 
 /** Reads the session's naming settings; null means this session does not name. Throws on a bad config or an unknown prompt version. */

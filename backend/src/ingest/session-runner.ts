@@ -63,6 +63,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         const words = trackers.get(sessionId)?.assign(event.words) ?? event.words.map((w) => ({ ...w, speaker_id: null }));
         const stored = await segments.insert(db, sessionId, { t0: event.t0, t1: event.t1, text: event.text, words });
         hub.publish(sessionId, { type: "segment", data: stored });
+        for (const loop of loops.get(sessionId) ?? []) loop.advance(stored.t1);
         return;
       }
       case "health": {
@@ -126,10 +127,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         onClose: (reason) => onClose(sessionId, reason),
       });
       links.set(sessionId, link);
-      if (own.length > 0) {
-        loops.set(sessionId, own);
-        for (const loop of own) loop.start();
-      }
+      if (own.length > 0) loops.set(sessionId, own);
     } catch (error) {
       seqs.delete(sessionId);
       trackers.delete(sessionId);

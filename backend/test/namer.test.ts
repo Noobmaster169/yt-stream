@@ -3,7 +3,6 @@ import { afterAll, expect, test } from "vitest";
 import { fakeLlm } from "../src/agents/__fakes__/fake-llm";
 import { type LiveEvent, NameConfig } from "../src/contracts";
 import { closePool } from "../src/db";
-import type { Timers } from "../src/ingest/loop";
 import { createNamer, namerFactory } from "../src/ingest/namer";
 import { createHub } from "../src/realtime/hub";
 import * as calls from "../src/repositories/calls";
@@ -16,7 +15,6 @@ afterAll(closePool);
 
 const URL = "https://www.youtube.com/watch?v=QB5BNdBFujE";
 const config = NameConfig.parse({ name_window_s: 180 });
-const timers: Timers = { setInterval: () => 1, clearInterval: () => {} };
 const say = (db: Parameters<typeof segments.insert>[0], sessionId: string, t0: number, text: string, speaker: string) =>
   segments.insert(db, sessionId, {
     t0,
@@ -35,7 +33,7 @@ test("a tick names who the window names, publishing the call and the renamed spe
     await speakers.upsert(tx, s.id, { speakerId: "S2", firstSeenT: 0, lastSeenT: 4 });
     await say(tx, s.id, 0, "I'm Cathie Wood", "S2");
     const llm = fakeLlm(cathie);
-    await createNamer({ db: tx, hub, sessionId: s.id, llm: llm.client, config, timers }).tick();
+    await createNamer({ db: tx, hub, sessionId: s.id, llm: llm.client, config }).tick();
     expect(seen.map((e) => e.type)).toEqual(["call", "speaker"]);
     expect(seen[1]?.type === "speaker" && seen[1].data).toMatchObject({ speaker_id: "S2", name: "Cathie Wood" });
     expect(llm.requests[0]?.model).toBe("sonnet");
@@ -49,7 +47,7 @@ test("the namer makes no call when everyone in the window is named, and none twi
     await speakers.upsert(tx, s.id, { speakerId: "S2", firstSeenT: 0, lastSeenT: 4 });
     await say(tx, s.id, 0, "nothing to go on", "S2");
     const llm = fakeLlm(JSON.stringify({ proposals: [] }));
-    const namer = createNamer({ db: tx, hub, sessionId: s.id, llm: llm.client, config, timers });
+    const namer = createNamer({ db: tx, hub, sessionId: s.id, llm: llm.client, config });
     await namer.tick();
     await namer.tick();
     expect(llm.requests).toHaveLength(1);
@@ -72,12 +70,27 @@ test("a failed naming call is tried again on the next tick, and the factory hono
     await speakers.upsert(tx, s.id, { speakerId: "S2", firstSeenT: 0, lastSeenT: 4 });
     await say(tx, s.id, 0, "I'm Cathie Wood", "S2");
     const llm = fakeLlm([new Error("llm-proxy unreachable"), cathie]);
-    const namer = createNamer({ db: tx, hub, sessionId: s.id, llm: llm.client, config, timers });
+    const namer = createNamer({ db: tx, hub, sessionId: s.id, llm: llm.client, config });
     await namer.tick();
     await namer.tick();
     expect(llm.requests).toHaveLength(2);
     expect((await speakers.get(tx, s.id, "S2"))?.name).toBe("Cathie Wood");
     expect(namerFactory(llm.client)({ db: tx, hub, sessionId: s.id, config: { name: false } })).toBeNull();
     expect(() => namerFactory(llm.client)({ db: tx, hub, sessionId: s.id, config: { name_floor: 2 } })).toThrow();
+  });
+});
+
+test("a stream-time run only names from lines that ended by its boundary", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const s = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await speakers.upsert(tx, s.id, { speakerId: "S2", firstSeenT: 0, lastSeenT: 4 });
+    await say(tx, s.id, 0, "I'm Cathie Wood", "S2"); // ends at 4
+    const llm = fakeLlm(cathie);
+    const namer = createNamer({ db: tx, hub, sessionId: s.id, llm: llm.client, config });
+    await namer.tick(3);
+    expect(llm.requests).toHaveLength(0);
+    await namer.tick(4);
+    expect(llm.requests[0]?.user).toContain("I'm Cathie Wood");
   });
 });

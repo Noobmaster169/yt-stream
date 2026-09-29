@@ -263,7 +263,7 @@ function fakeExtractors() {
     const extractor: Extractor = {
       tick: async () => void log.push(`tick ${sessionId}`),
       flush: async () => void log.push(`flush ${sessionId}`),
-      start: () => void log.push(`start ${sessionId}`),
+      advance: (t) => void log.push(`advance ${sessionId} ${t}`),
       stop: () => void log.push(`stop ${sessionId}`),
     };
     return extractor;
@@ -271,7 +271,7 @@ function fakeExtractors() {
   return { factory, log, configs };
 }
 
-test("the extractor starts with the link, and stop flushes it once before stopping it", async () => {
+test("the extractor comes up with the link, and stop flushes it once before stopping it", async () => {
   await inRollback(async (tx) => {
     const hub = createHub(100);
     const speech = fakeSpeech([started], { closeAfter: false });
@@ -281,10 +281,10 @@ test("the extractor starts with the link, and stop flushes it once before stoppi
     await runner.start(created.id);
     await speech.done;
     expect(extractors.configs).toEqual([{ extract_model: "haiku" }]);
-    expect(extractors.log).toEqual([`start ${created.id}`]);
+    expect(extractors.log).toEqual([]);
     await runner.stop(created.id);
     await new Promise((resolve) => setImmediate(resolve));
-    expect(extractors.log).toEqual([`start ${created.id}`, `flush ${created.id}`, `stop ${created.id}`]);
+    expect(extractors.log).toEqual([`flush ${created.id}`, `stop ${created.id}`]);
   });
 });
 
@@ -298,7 +298,20 @@ test("a session speech ends, or drops, flushes and stops the extractor too", asy
     await runner.start(created.id);
     await ended.done;
     await new Promise((resolve) => setImmediate(resolve));
-    expect(extractors.log).toEqual([`start ${created.id}`, `flush ${created.id}`, `stop ${created.id}`]);
+    expect(extractors.log).toEqual([`flush ${created.id}`, `stop ${created.id}`]);
+  });
+});
+
+test("a stored segment advances each loop to its end time", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([started, segment], { closeAfter: false });
+    const extractors = fakeExtractors();
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector, loops: [extractors.factory] });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await runner.start(created.id);
+    await speech.done;
+    expect(extractors.log).toEqual([`advance ${created.id} 1.2`]);
   });
 });
 
@@ -323,7 +336,7 @@ test("a factory that refuses the config fails the start before any socket opens"
   });
 });
 
-test("every loop starts with the link, and a stop flushes and stops each", async () => {
+test("every loop comes up with the link, and a stop flushes and stops each", async () => {
   await inRollback(async (tx) => {
     const hub = createHub(100);
     const speech = fakeSpeech([started], { closeAfter: false });
@@ -335,7 +348,7 @@ test("every loop starts with the link, and a stop flushes and stops each", async
     await speech.done;
     await runner.stop(created.id);
     await new Promise((resolve) => setImmediate(resolve));
-    for (const loop of [first, second]) expect(loop.log).toEqual([`start ${created.id}`, `flush ${created.id}`, `stop ${created.id}`]);
+    for (const loop of [first, second]) expect(loop.log).toEqual([`flush ${created.id}`, `stop ${created.id}`]);
   });
 });
 
