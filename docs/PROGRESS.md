@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: **5, replay and deploy**. Phases 1 to 4 and 5b are done (`docs/phases/`).
+Phases 1 to 5 and 5b are done (`docs/phases/`); no phase is current.
 
 ## Phases
 
@@ -8,9 +8,7 @@ Current phase: **5, replay and deploy**. Phases 1 to 4 and 5b are done (`docs/ph
 2. Speakers: windowed diarization, registry, turns, speakers panel. Done 2026-09-27.
 3. Claims: extraction, evidence check, claims feed, audit drawer. Done 2026-09-28.
 4. Names and polish: naming, merges, topics, delay slider, status bar. Done 2026-09-29 (walked on a replay).
-5. Replay and deploy: file input, compare page, compose on the box. Current. File input and pacing, compose on the box,
-   ngrok and the runbook landed during phases 1 to 4; left are replaying a stored session with new settings
-   (`sessions.replay_of` is unread) and the compare page.
+5. Replay and deploy: file input, replay, compare page, compose on the box. Done 2026-09-29 (live QA pending).
 5b. Claims explorer: `/claims`, every claim across sessions with topic and speaker overviews. Done 2026-09-29.
 
 ## Deployed
@@ -77,3 +75,4 @@ Anything found outside the current phase's scope is written here, not built.
   Collect frames first and label a few hundred before wiring it into naming.
 - Topics are free text from the model; near-duplicates (`polls`, `polling`, `politics`, `us politics`) split the
   explorer's topic counts. An alias table or a fixed vocabulary would merge them.
+- A fast replay runs its claim and naming calls behind the audio, so a run sees the speaker names, merges and diarization relabels from past its `upTo` that a live run would only have got later. Minor for comparisons; note it when a replay's speakers disagree with its claims (see the phase 5 note).

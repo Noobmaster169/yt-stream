@@ -7,6 +7,7 @@ const session: Snapshot["session"] = {
   id: "s",
   source_url: null,
   source_file: "x.wav",
+  replay_of: null,
   video_id: null,
   status: "live",
   started_at: null,

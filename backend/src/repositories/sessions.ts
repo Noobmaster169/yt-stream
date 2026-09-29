@@ -9,6 +9,7 @@ interface Row {
   id: string;
   source_url: string | null;
   source_file: string | null;
+  replay_of: string | null;
   status: string;
   started_at: Date | null;
   stopped_at: Date | null;
@@ -18,7 +19,7 @@ interface Row {
   created_at: Date;
 }
 
-const COLUMNS = "id, source_url, source_file, status, started_at, stopped_at, config, models, error, created_at";
+const COLUMNS = "id, source_url, source_file, replay_of, status, started_at, stopped_at, config, models, error, created_at";
 
 function toFoundSession(id: string, row: Row | undefined): Session {
   if (!row) throw new TerminalError(`session ${id} not found`);
@@ -39,12 +40,13 @@ export interface NewSession {
   sourceUrl: string | null;
   sourceFile: string | null;
   config: Record<string, unknown>;
+  replayOf?: string | null;
 }
 
 export async function create(db: Queryable, input: NewSession): Promise<Session> {
   const { rows } = await db.query<Row>(
-    `insert into sessions (source_url, source_file, config) values ($1, $2, $3) returning ${COLUMNS}`,
-    [input.sourceUrl, input.sourceFile, JSON.stringify(input.config)],
+    `insert into sessions (source_url, source_file, config, replay_of) values ($1, $2, $3, $4) returning ${COLUMNS}`,
+    [input.sourceUrl, input.sourceFile, JSON.stringify(input.config), input.replayOf ?? null],
   );
   return toSession(rows[0]!);
 }

@@ -268,3 +268,38 @@ test("GET /claims gathers repeated keys, filters across sessions, and refuses ba
     expect(refused.body.error, bad).toMatch(new RegExp(`^${bad.split("=")[0]}: `));
   }
 });
+
+test("replay makes a new session of the same video with merged config and speed 0 by default; a speed in the config is ignored", async () => {
+  const original = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: { match_threshold: 0.6, extract_model: "haiku" } });
+  await sessions.setStatus(getPool(), original.id, "stopped");
+
+  const replay = await request(app).post(`/sessions/${original.id}/replay`).set(auth).send({ config: { match_threshold: 0.65, extract_model: null, speed: -1 } });
+  expect(replay.status).toBe(201);
+  expect(replay.body.id).not.toBe(original.id);
+  expect(replay.body.replay_of).toBe(original.id);
+  expect(replay.body.source_url).toBe(original.source_url);
+  expect(replay.body.config).toEqual({ match_threshold: 0.65, speed: 0 });
+  expect(speech.starts.at(-1)).toMatchObject({ session_id: replay.body.id, replay_of: original.id });
+  expect(speech.starts.at(-1)?.url).toBeUndefined();
+  await request(app).post(`/sessions/${replay.body.id}/stop`).set(auth);
+});
+
+test("replay of a live session is a 409, of an unknown one a 404", async () => {
+  const original = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  await sessions.setStatus(getPool(), original.id, "live");
+  const running = await request(app).post(`/sessions/${original.id}/replay`).set(auth).send({});
+  expect(running.status).toBe(409);
+  expect(running.body).toEqual({ error: "session is still running" });
+  await sessions.setStatus(getPool(), original.id, "stopped");
+
+  const unknown = await request(app).post("/sessions/00000000-0000-0000-0000-000000000000/replay").set(auth).send({});
+  expect(unknown.status).toBe(404);
+});
+
+test("replay refuses a bad merged config with the key named", async () => {
+  const original = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  await sessions.setStatus(getPool(), original.id, "stopped");
+  const refused = await request(app).post(`/sessions/${original.id}/replay`).set(auth).send({ config: { extract_prompt: "v99" } });
+  expect(refused.status).toBe(400);
+  expect(refused.body.error).toMatch(/extract prompt v99/);
+});

@@ -1,63 +1,100 @@
 import { expect, test } from "vitest";
 
-import { createLoop, type Timers } from "../src/ingest/loop";
+import { createLoop } from "../src/ingest/loop";
 
-function fakeTimers(): Timers & { fire(): void; cleared: number } {
-  let fn: (() => void) | null = null;
-  const timers = {
-    cleared: 0,
-    setInterval(f: () => void) {
-      fn = f;
-      return 1;
-    },
-    clearInterval() {
-      timers.cleared++;
-    },
-    fire() {
-      fn?.();
-    },
-  };
-  return timers;
-}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test("one run at a time: a tick while one is in flight is skipped", async () => {
-  let runs = 0;
+test("advance queues one run per boundary passed, in order, each up to its boundary", async () => {
+  const seen: number[] = [];
+  const loop = createLoop(async (upTo) => void seen.push(upTo), { intervalS: 30, finalRun: false });
+  loop.advance(10);
+  loop.advance(65);
+  loop.advance(89.9);
+  loop.advance(90);
+  await loop.flush();
+  expect(seen).toEqual([30, 60, 90]);
+});
+
+test("boundaries passed while a run is in flight all run afterwards; none is skipped", async () => {
+  const seen: number[] = [];
   let release: () => void = () => {};
   const loop = createLoop(
-    () =>
-      new Promise<void>((resolve) => {
-        runs++;
-        release = resolve;
-      }),
-    { intervalS: 1, finalRun: true, timers: fakeTimers() },
+    (upTo) => {
+      seen.push(upTo);
+      return upTo === 30 ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
+    },
+    { intervalS: 30, finalRun: false },
   );
-  const first = loop.tick();
-  await loop.tick();
-  expect(runs).toBe(1);
+  loop.advance(30);
+  await settle();
+  loop.advance(150);
+  await settle();
+  expect(seen).toEqual([30]);
   release();
-  await first;
+  await loop.flush();
+  expect(seen).toEqual([30, 60, 90, 120, 150]);
 });
 
-test("flush waits for the run in flight and, with finalRun, runs once more; without it, runs nothing new", async () => {
-  const log: string[] = [];
-  const final = createLoop(async () => void log.push("final"), { intervalS: 1, finalRun: true, timers: fakeTimers() });
+test("flush with finalRun runs once more over everything; without it, nothing new", async () => {
+  const seen: string[] = [];
+  const final = createLoop(async (upTo) => void seen.push(`final ${upTo}`), { intervalS: 30, finalRun: true });
+  final.advance(40);
   await final.flush();
-  const quiet = createLoop(async () => void log.push("quiet"), { intervalS: 1, finalRun: false, timers: fakeTimers() });
+  const quiet = createLoop(async (upTo) => void seen.push(`quiet ${upTo}`), { intervalS: 30, finalRun: false });
   await quiet.flush();
-  expect(log).toEqual(["final"]);
+  expect(seen).toEqual(["final 30", "final Infinity"]);
 });
 
-test("start ticks on the interval once, and stop clears it and turns later ticks into nothing", async () => {
-  let runs = 0;
-  const timers = fakeTimers();
-  const loop = createLoop(async () => void runs++, { intervalS: 30, finalRun: true, timers });
-  loop.start();
-  loop.start();
-  timers.fire();
-  await Promise.resolve();
-  expect(runs).toBe(1);
+test("nothing runs after stop, including what was queued", async () => {
+  const seen: number[] = [];
+  let release: () => void = () => {};
+  const loop = createLoop(
+    (upTo) => {
+      seen.push(upTo);
+      return new Promise<void>((resolve) => (release = resolve));
+    },
+    { intervalS: 30, finalRun: true },
+  );
+  loop.advance(90);
+  await settle();
   loop.stop();
-  expect(timers.cleared).toBe(1);
+  release();
+  await loop.flush();
+  loop.advance(200);
   await loop.tick();
-  expect(runs).toBe(1);
+  expect(seen).toEqual([30]);
+});
+
+test("a run that throws does not stop the queue", async () => {
+  const seen: number[] = [];
+  const loop = createLoop(
+    async (upTo) => {
+      seen.push(upTo);
+      if (upTo === 30) throw new Error("boom");
+    },
+    { intervalS: 30, finalRun: false },
+  );
+  loop.advance(60);
+  await loop.flush();
+  expect(seen).toEqual([30, 60]);
+});
+
+test("cancelQueued drops the queued runs, lets the one in flight finish, and flush's final pass still runs", async () => {
+  const seen: number[] = [];
+  let release: () => void = () => {};
+  const loop = createLoop(
+    (upTo) => {
+      seen.push(upTo);
+      return upTo === 30 ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
+    },
+    { intervalS: 30, finalRun: true },
+  );
+  loop.advance(150);
+  await settle();
+  expect(seen).toEqual([30]);
+  loop.cancelQueued();
+  const flushed = loop.flush();
+  release();
+  await flushed;
+  expect(seen).toEqual([30, Number.POSITIVE_INFINITY]);
 });

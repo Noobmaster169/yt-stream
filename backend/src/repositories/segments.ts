@@ -53,6 +53,15 @@ export async function latest(db: Queryable, sessionId: string, n: number): Promi
   return rows.map(toSegment);
 }
 
+/** The newest segment that has ended by upTo: what a stream-time run treats as "now". */
+export async function lastUpTo(db: Queryable, sessionId: string, upTo: number): Promise<Segment | null> {
+  const { rows } = await db.query<Row>(
+    `select ${COLUMNS} from segments where session_id = $1 and t1 <= $2 order by t0 desc limit 1`,
+    [sessionId, Number.isFinite(upTo) ? upTo : Number.MAX_SAFE_INTEGER],
+  );
+  return rows[0] ? toSegment(rows[0]) : null;
+}
+
 export async function overlapping(db: Queryable, sessionId: string, from: number, to: number): Promise<Segment[]> {
   const { rows } = await db.query<Row>(
     `select ${COLUMNS} from segments where session_id = $1 and t1 > $2 and t0 < $3 order by t0 asc`,

@@ -11,6 +11,8 @@ export const Session = z.object({
   id: z.string(),
   source_url: z.string().nullable(),
   source_file: z.string().nullable(),
+  // Older backends omit it; every session before phase 5 is an original.
+  replay_of: z.string().nullable().default(null),
   video_id: z.string().nullable(),
   status: SessionStatus,
   started_at: z.string().nullable(),

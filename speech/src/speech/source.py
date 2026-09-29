@@ -59,6 +59,16 @@ def ffmpeg_pcm(input_url: str) -> subprocess.Popen:
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 
+def ffmpeg_raw_pcm(path: str) -> subprocess.Popen:
+    """A recording this service wrote: headerless PCM that ffmpeg cannot probe, so its format is given."""
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", "1",
+        "-i", path, "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-acodec", "pcm_s16le", "-f", "s16le", "-",
+    ]
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
 def _end(proc) -> None:
     try:
         proc.kill()

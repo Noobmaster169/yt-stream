@@ -72,6 +72,7 @@ export const StartMessage = z.object({
   session_id: z.string(),
   url: z.string().optional(),
   file: z.string().optional(),
+  replay_of: z.string().optional(),
   speed: z.number().optional(),
   config: SessionConfig,
 });
@@ -84,6 +85,7 @@ export const Session = z.object({
   id: z.string(),
   source_url: z.string().nullable(),
   source_file: z.string().nullable(),
+  replay_of: z.string().nullable(),
   video_id: z.string().nullable(),
   status: SessionStatus,
   started_at: z.string().nullable(),
@@ -210,7 +212,7 @@ export type CallDetail = z.infer<typeof CallDetail>;
 // Extraction settings, read out of session.config so a replay can change them without a deploy. Unknown keys are ignored.
 export const ExtractConfig = z.object({
   extract: z.boolean().default(true),
-  extract_interval_s: z.number().min(1).default(30), // below a second the loop queries the database nonstop while it waits for lines
+  extract_interval_s: z.number().min(1).default(30), // on stream time every boundary a segment passes queues a run; below a second that is a flood of them
   context_tail_s: z.number().nonnegative().default(60),
   extract_max_s: z.number().positive().default(120),
   dedupe_n: z.number().int().nonnegative().default(20),
@@ -298,6 +300,10 @@ export const CreateSessionBody = z
   })
   .refine((body) => (body.url === undefined) !== (body.file === undefined), { message: "exactly one of url or file" });
 export type CreateSessionBody = z.infer<typeof CreateSessionBody>;
+
+// A null config value removes the key from the original's config, so the replay falls back to the default.
+export const ReplayBody = z.object({ config: SessionConfig.optional(), speed: z.number().nonnegative().optional() });
+export type ReplayBody = z.infer<typeof ReplayBody>;
 
 export const Snapshot = z.object({
   session: Session,

@@ -56,7 +56,7 @@ def test_websocket_rejects_a_bad_start_message(tmp_path: Path):
     with TestClient(app) as client, client.websocket_connect("/sessions") as ws:
         ws.send_json({"session_id": "t2"})
         event = parse_event(ws.receive_text())
-    assert event.type == "session.ended" and event.reason == "error" and "url or file" in event.message
+    assert event.type == "session.ended" and event.reason == "error" and "url, file or replay_of" in event.message
 
 
 @needs_ffmpeg
@@ -76,3 +76,44 @@ def test_client_disconnect_stops_the_session(tmp_path: Path):
                 break
             time.sleep(0.1)
     assert last is not None and last.type == "session.ended" and last.reason == "stopped"
+
+
+def test_start_message_takes_exactly_one_source():
+    from pydantic import ValidationError
+    from speech.events import StartMessage
+
+    assert StartMessage(session_id="r1", replay_of="orig-1").replay_of == "orig-1"
+    with pytest.raises(ValidationError):
+        StartMessage(session_id="r1", replay_of="orig-1", url="https://x")
+    with pytest.raises(ValidationError):
+        StartMessage(session_id="r1", replay_of="../etc")
+    with pytest.raises(ValidationError, match="own id"):
+        StartMessage(session_id="r1", replay_of="r1")
+
+
+def test_replay_of_a_missing_recording_is_refused(tmp_path: Path):
+    app = create_app(lambda: FakeTranscriber([]), data_root=tmp_path)
+    with TestClient(app) as client, client.websocket_connect("/sessions") as ws:
+        ws.send_json({"session_id": "r2", "replay_of": "gone", "speed": 0})
+        event = parse_event(ws.receive_text())
+    assert event.type == "session.ended" and event.reason == "error" and event.message == "no recording for gone"
+
+
+@needs_ffmpeg
+def test_replay_reads_the_original_recording(tmp_path: Path):
+    app = create_app(lambda: FakeTranscriber([[Word(w="tone", t0=0.0, t1=1.0, p=1.0)]]), data_root=tmp_path)
+    with TestClient(app) as client:
+        with client.websocket_connect("/sessions") as ws:
+            ws.send_json({"session_id": "orig", "file": FIXTURE, "speed": 0, "config": {"diarize": False}})
+            while parse_event(ws.receive_text()).type != "session.ended":
+                pass
+        with client.websocket_connect("/sessions") as ws:
+            ws.send_json({"session_id": "again", "replay_of": "orig", "speed": 0, "config": {"diarize": False}})
+            events = []
+            while True:
+                event = parse_event(ws.receive_text())
+                events.append(event)
+                if event.type == "session.ended":
+                    break
+    assert events[-1].reason == "source_ended"
+    assert (tmp_path / "again" / "audio.raw").stat().st_size == (tmp_path / "orig" / "audio.raw").stat().st_size

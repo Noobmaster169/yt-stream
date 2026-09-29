@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 import { ClaimSearch } from "./claim-schemas";
-import { CallDetail, Session, Snapshot, SpeakerDetail, Topics } from "./schemas";
+import { pageByRange, pageByT0 } from "./paging";
+import { CallDetail, Claim, Segment, Session, Snapshot, SpeakerDetail, Topics } from "./schemas";
 import { BackendError, get, parseAs, refusalMessage, request } from "./transport";
 
 export * from "./schemas";
@@ -15,6 +16,16 @@ export async function getSnapshot(id: string): Promise<Snapshot | null> {
   if (response.status === 404) return null;
   if (!response.ok) throw new BackendError(await refusalMessage(response), response.status);
   return parseAs(Snapshot, response, "GET /sessions/:id");
+}
+
+/** Every segment of a session, oldest first; the snapshot has only the newest. */
+export function getTranscript(id: string): Promise<Segment[]> {
+  return pageByT0((from) => get(z.array(Segment), `/sessions/${encodeURIComponent(id)}/transcript?from=${from}`));
+}
+
+/** Every claim of a session in id order; the snapshot has only the newest. `endS` is where the stream's times stop. */
+export function getClaims(id: string, endS: number): Promise<Claim[]> {
+  return pageByRange((from, to) => get(z.array(Claim), `/sessions/${encodeURIComponent(id)}/claims?from=${from}&to=${to}`), endS);
 }
 
 export async function getSpeaker(id: string, sid: string): Promise<SpeakerDetail | null> {
@@ -41,6 +52,12 @@ export async function stopSession(id: string): Promise<Session> {
   const response = await request(`/sessions/${encodeURIComponent(id)}/stop`, { method: "POST" });
   if (!response.ok) throw new BackendError(await refusalMessage(response), response.status);
   return parseAs(Session, response, "POST /sessions/:id/stop");
+}
+
+export async function replaySession(id: string, body: { config?: Record<string, unknown>; speed?: number }): Promise<Session> {
+  const response = await request(`/sessions/${encodeURIComponent(id)}/replay`, { method: "POST", body: JSON.stringify(body), timeoutMs: 30_000 });
+  if (!response.ok) throw new BackendError(await refusalMessage(response), response.status);
+  return parseAs(Session, response, "POST /sessions/:id/replay");
 }
 
 /** The SSE stream, unread: the route handler hands the body to the browser. */

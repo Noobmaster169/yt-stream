@@ -30,13 +30,16 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
 
   const publishSession = (session: Session) => hub.publish(session.id, { type: "session", data: session });
 
-  const release = (sessionId: string): boolean => {
+  // `cancel` is a user's stop: the stream-time runs a fast replay has queued are dropped, not paid for.
+  const release = (sessionId: string, opts: { cancel?: boolean } = {}): boolean => {
     seqs.delete(sessionId);
     trackers.delete(sessionId);
     const own = loops.get(sessionId) ?? [];
     loops.delete(sessionId);
     for (const loop of own) {
-      // The tail since the last tick is handled once more, detached: a stop must not wait on a model.
+      // A stop keeps only the run in flight and the final pass over everything (extractor only); an end drains the
+      // whole queue, so a finished replay's claims keep arriving. Detached either way: a stop must not wait on a model.
+      if (opts.cancel) loop.cancelQueued();
       void loop
         .flush()
         .catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "final loop run failed"))
@@ -63,6 +66,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         const words = trackers.get(sessionId)?.assign(event.words) ?? event.words.map((w) => ({ ...w, speaker_id: null }));
         const stored = await segments.insert(db, sessionId, { t0: event.t0, t1: event.t1, text: event.text, words });
         hub.publish(sessionId, { type: "segment", data: stored });
+        for (const loop of loops.get(sessionId) ?? []) loop.advance(stored.t1);
         return;
       }
       case "health": {
@@ -102,10 +106,13 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
   async function connectSession(session: Session): Promise<Session> {
     const sessionId = session.id;
     const speed = session.config.speed;
+    // A replay's url is kept for the page's embed; speech reads the stored recording instead.
+    const replayOf = session.replay_of ?? undefined;
     const start: StartMessage = {
       session_id: sessionId,
-      url: session.source_url ?? undefined,
-      file: session.source_file ?? undefined,
+      url: replayOf ? undefined : (session.source_url ?? undefined),
+      file: replayOf ? undefined : (session.source_file ?? undefined),
+      replay_of: replayOf,
       speed: typeof speed === "number" ? speed : undefined,
       config: session.config,
     };
@@ -126,10 +133,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         onClose: (reason) => onClose(sessionId, reason),
       });
       links.set(sessionId, link);
-      if (own.length > 0) {
-        loops.set(sessionId, own);
-        for (const loop of own) loop.start();
-      }
+      if (own.length > 0) loops.set(sessionId, own);
     } catch (error) {
       seqs.delete(sessionId);
       trackers.delete(sessionId);
@@ -157,7 +161,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
     },
     async stop(sessionId) {
       const link = links.get(sessionId);
-      release(sessionId);
+      release(sessionId, { cancel: true });
       const session = await sessions.setStatus(db, sessionId, "stopped");
       publishSession(session);
       link?.close();

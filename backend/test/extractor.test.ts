@@ -4,7 +4,7 @@ import { fakeLlm } from "../src/agents/__fakes__/fake-llm";
 import type { LlmClient, LlmRequest } from "../src/agents/llm-client";
 import { ExtractConfig, type LiveEvent } from "../src/contracts";
 import { closePool } from "../src/db";
-import { createExtractor, extractorFactory, type Timers } from "../src/ingest/extractor";
+import { createExtractor, extractorFactory } from "../src/ingest/extractor";
 import { createHub } from "../src/realtime/hub";
 import * as calls from "../src/repositories/calls";
 import * as segments from "../src/repositories/segments";
@@ -20,22 +20,6 @@ const say = (db: Parameters<typeof segments.insert>[0], sessionId: string, t0: n
   segments.insert(db, sessionId, { t0, t1: t0 + 5, text, words: text.split(" ").map((w, i) => ({ w, t0: t0 + i, t1: t0 + i + 0.5, p: 1, speaker_id: speaker })) });
 const claimsAnswer = (quote: string) => JSON.stringify({ claims: [{ claim: `Claim about ${quote}`, topics: ["t"], polarity: "neutral", quote }] });
 
-function fakeTimers(): Timers & { intervals: { fn: () => void; ms: number }[]; cleared: unknown[] } {
-  const intervals: { fn: () => void; ms: number }[] = [];
-  const cleared: unknown[] = [];
-  return {
-    intervals,
-    cleared,
-    setInterval(fn, ms) {
-      intervals.push({ fn, ms });
-      return intervals.length;
-    },
-    clearInterval(handle) {
-      cleared.push(handle);
-    },
-  };
-}
-
 test("a tick extracts the fresh lines, publishes call and claims.new, and the next tick skips what it already covered", async () => {
   await inRollback(async (tx) => {
     const hub = createHub(100);
@@ -44,7 +28,7 @@ test("a tick extracts the fresh lines, publishes call and claims.new, and the ne
     hub.subscribe(s.id, (e) => seen.push(e));
     await say(tx, s.id, 0, "rates will fall");
     const llm = fakeLlm([claimsAnswer("rates will fall"), claimsAnswer("oil is up")]);
-    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config, timers: fakeTimers() });
+    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config });
 
     await extractor.tick();
     expect(seen.map((e) => e.type)).toEqual(["call", "claims.new"]);
@@ -72,7 +56,7 @@ test("a failed tick keeps the cursor and the next tick tries the same lines agai
     hub.subscribe(s.id, (e) => seen.push(e));
     await say(tx, s.id, 0, "first words");
     const llm = fakeLlm([new Error("llm-proxy unreachable"), claimsAnswer("late words")]);
-    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config, timers: fakeTimers() });
+    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config });
 
     await extractor.tick();
     expect(seen.map((e) => e.type)).toEqual(["call"]);
@@ -87,19 +71,30 @@ test("a failed tick keeps the cursor and the next tick tries the same lines agai
   });
 });
 
-test("start sets one interval at the configured period, stop clears it, and a tick after stop does nothing", async () => {
+test("a stream-time run only sees lines that ended by its boundary", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const s = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await say(tx, s.id, 0, "rates will fall"); // ends at 5
+    await say(tx, s.id, 8, "oil is up"); // ends at 13
+    const llm = fakeLlm([claimsAnswer("rates will fall"), claimsAnswer("oil is up")]);
+    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config });
+    await extractor.tick(10);
+    expect(llm.requests[0]?.user).toContain("rates will fall");
+    expect(llm.requests[0]?.user).not.toContain("oil is up");
+    await extractor.tick(20);
+    expect(llm.requests[1]?.user).toContain("oil is up");
+  });
+});
+
+test("a tick after stop does nothing", async () => {
   await inRollback(async (tx) => {
     const hub = createHub(100);
     const s = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
     await say(tx, s.id, 0, "words");
-    const timers = fakeTimers();
     const llm = fakeLlm(claimsAnswer("words"));
-    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config, timers });
-    extractor.start();
-    extractor.start();
-    expect(timers.intervals.map((i) => i.ms)).toEqual([1000]);
+    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config });
     extractor.stop();
-    expect(timers.cleared).toEqual([1]);
     await extractor.tick();
     expect(llm.requests).toHaveLength(0);
   });
@@ -136,7 +131,7 @@ test("flush waits for the tick in flight and then extracts what arrived meanwhil
         return { text, model: "fake/x", stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 1 }, costUsd: 0, latencyMs: 1 };
       },
     };
-    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm, config, timers: fakeTimers() });
+    const extractor = createExtractor({ db: tx, hub, sessionId: s.id, llm, config });
 
     const ticking = extractor.tick();
     await inCall;
@@ -162,7 +157,7 @@ test("the extractor puts known names into its window", async () => {
     });
     await speakersRepo.setName(tx, s.id, "S1", { name: "Tom Keene", role: "host", confidence: 0.9, quote: "x", callId: call.id });
     const llm = fakeLlm(claimsAnswer("rates will fall"));
-    await createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config, timers: fakeTimers() }).tick();
+    await createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config }).tick();
     expect(llm.requests[0]?.user).toContain("[00:00 S1 Tom Keene] rates will fall");
   });
 });

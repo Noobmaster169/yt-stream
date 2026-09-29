@@ -29,6 +29,8 @@ hits as (
   join sessions ss on ss.id = c.session_id
   left join survivor r on r.session_id = c.session_id and r.raw_id = c.speaker_id
   left join speakers sv on sv.session_id = c.session_id and sv.speaker_id = coalesce(r.cur, c.speaker_id)
+  -- Replays are experiments on the same audio; counting them would double a show's claims.
+  where ss.replay_of is null
 )`;
 
 const ORDER = "order by h.session_created_at desc, h.session_id asc, h.t0 asc nulls last, h.id asc";
