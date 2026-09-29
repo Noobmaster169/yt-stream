@@ -87,6 +87,8 @@ def test_start_message_takes_exactly_one_source():
         StartMessage(session_id="r1", replay_of="orig-1", url="https://x")
     with pytest.raises(ValidationError):
         StartMessage(session_id="r1", replay_of="../etc")
+    with pytest.raises(ValidationError, match="own id"):
+        StartMessage(session_id="r1", replay_of="r1")
 
 
 def test_replay_of_a_missing_recording_is_refused(tmp_path: Path):

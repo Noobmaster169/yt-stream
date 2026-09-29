@@ -37,6 +37,8 @@ class StartMessage(BaseModel):
     def exactly_one_source(self) -> "StartMessage":
         if sum(x is not None for x in (self.url, self.file, self.replay_of)) != 1:
             raise ValueError("exactly one of url, file or replay_of")
+        if self.replay_of == self.session_id:  # it would read the recording it is appending to
+            raise ValueError("replay_of cannot be the session's own id")
         return self
 
 
