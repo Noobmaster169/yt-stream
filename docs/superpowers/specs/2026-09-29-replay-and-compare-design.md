@@ -38,8 +38,8 @@ Body `{ config?: SessionConfig, speed?: number >= 0 }`, behind the usual auth.
 
 - 404 when the session does not exist; 409 `session is still running` when its status is `starting` or `live` (its
   recording is still growing). `stopped` and `degraded` sessions can be replayed.
-- The new session: `source_url` copied from the original (so the embed and the show title keep working),
-  `source_file` null, `replay_of` the original's id, `config` = original config, then `speed`, then the body's
+- The new session: `source_url` and `source_file` copied from the original (so the embed, the show title and the
+  home list's label keep working; the runner sends speech `replay_of`, never these), `replay_of` the original's id, `config` = original config, then `speed`, then the body's
   `config` keys on top (a key set to `null` in the body removes it, falling back to the default). The merged config
   goes through the same `ExtractConfig`, `NameConfig` and prompt-version checks as `POST /sessions`; a failure is a
   400 naming the key.
