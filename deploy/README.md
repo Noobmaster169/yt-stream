@@ -10,6 +10,7 @@ third stack on the box, next to yt-engine and retina; nothing here collides with
 | Postgres 17 | compose service, private network | nothing published |
 | api | compose service, built on the box from the clone | `127.0.0.1:8092`, and the tunnel |
 | llm-proxy | compose service, built on the box from the clone, Claude Code CLI inside | nothing published, api reaches it as llm-proxy:4000 |
+| web | compose service, the dashboard built on the box from the clone | `127.0.0.1:3092`, over an SSH tunnel only |
 | speech | host process, diarize conda env, GPU (`run-speech.sh`) | `172.17.0.1:8100`, the docker bridge only |
 | ngrok | `run-ngrok.sh`, its own account and config | outbound only |
 
@@ -35,11 +36,26 @@ Public URL of the api: `https://antiques-hazelnut-footman.ngrok-free.dev`.
 ../vps/monash.sh 'curl -s 127.0.0.1:8092/health'                 # the api, from the box
 curl -s https://antiques-hazelnut-footman.ngrok-free.dev/health  # the api, from anywhere
 ../vps/monash.sh 'cd ~/yt-stream && docker compose exec llm-proxy curl -s 127.0.0.1:4000/healthz'
+../vps/monash.sh 'curl -s -o /dev/null -w "%{http_code}\n" 127.0.0.1:3092/login'  # the dashboard, from the box
 ```
+
+### The dashboard on the box
+
+The `web` service serves the same dashboard as Vercel, on the box's loopback. Open it through a tunnel from
+the dev machine, then browse to `http://localhost:3092`:
+
+```bash
+../vps/monash.sh -N -L 3092:127.0.0.1:3092
+```
+
+Its password is `ACCESS_PASSWORD` in `~/yt-stream/.env` (read it with
+`../vps/monash.sh 'grep ^ACCESS_PASSWORD ~/yt-stream/.env'`). The login cookie is marked secure, which browsers
+accept on `localhost`, so open it as `localhost`, not by another host name. After changing the password:
+`cd ~/yt-stream && docker compose up -d web`.
 
 A push to `main` reaches the box within three minutes: `auto-deploy.sh` fetches, and
 when the commit changed it rebuilds the api image when `backend/` changed, the proxy image
-when `proxy/` changed, and restarts speech when `speech/` changed. It never writes `.env`
+when `proxy/` changed, the web image when `frontend/` changed, and restarts speech when `speech/` changed. It never writes `.env`
 and never touches Postgres data. Since phase 3 the stack also needs `CLAUDE_CODE_OAUTH_TOKEN`
 in `~/yt-stream/.env` or every extraction call is stored as failed; see step 7 below.
 Since phase 4, until the box's backend has rolled forward, the new frontend's topics panel
