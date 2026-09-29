@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { CallDetail, Session, Snapshot, SpeakerDetail } from "./schemas";
+import { CallDetail, Session, Snapshot, SpeakerDetail, Topics } from "./schemas";
 import { BackendError, get, parseAs, refusalMessage, request } from "./transport";
 
 export * from "./schemas";
@@ -46,4 +46,8 @@ export async function stopSession(id: string): Promise<Session> {
 export function streamEvents(id: string, after: number | null, signal: AbortSignal): Promise<Response> {
   const query = after === null ? "" : `?after=${after}`;
   return request(`/sessions/${encodeURIComponent(id)}/events${query}`, { signal, timeoutMs: 24 * 60 * 60 * 1000 });
+}
+
+export function getTopics(id: string, from: number, to: number): Promise<Topics> {
+  return get(Topics, `/sessions/${encodeURIComponent(id)}/topics?from=${from}&to=${to}&limit=10`);
 }

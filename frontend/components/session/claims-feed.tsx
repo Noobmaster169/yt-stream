@@ -2,8 +2,10 @@
 
 import type { Claim } from "@/lib/api/schemas";
 import { claimTime, lastCallLine, polarityGlyph, type Tone } from "@/lib/claims";
-import { type SessionState, speakerResolver } from "@/lib/session-state";
+import type { SessionState } from "@/lib/session-state";
 import { speakerColor } from "@/lib/speaker-color";
+import { type SpeakerLabel, speakerLabeller } from "@/lib/speaker-names";
+import { lastCallOf } from "@/lib/status";
 
 export type AuditTarget = { callId: number; claimId: number | null };
 
@@ -15,13 +17,13 @@ export const STATUS_ROW: Record<Claim["status"], string> = { ok: "", unverified:
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
 /** Time, speaker, polarity and status: the marks the feed and the audit drawer both lead a claim with. */
-function ClaimMarks({ claim, speaker }: { claim: Claim; speaker: string | null }) {
+function ClaimMarks({ claim, speaker }: { claim: Claim; speaker: SpeakerLabel }) {
   const { glyph, label, tone } = polarityGlyph(claim.polarity);
   return (
     <>
       <span className="w-14 shrink-0 text-ink-faint tabular-nums">{claimTime(claim)}</span>
-      <span className="w-8 shrink-0" style={{ color: speakerColor(speaker) }}>
-        {speaker ?? "--"}
+      <span className="min-w-8 shrink-0" style={{ color: speakerColor(speaker.id) }} title={speaker.name ? (speaker.id ?? undefined) : undefined}>
+        {speaker.name ?? speaker.id ?? "--"}
       </span>
       <span className={`shrink-0 ${TONE_CLASS[tone]}`} title={label} aria-label={label}>
         {glyph}
@@ -33,7 +35,7 @@ function ClaimMarks({ claim, speaker }: { claim: Claim; speaker: string | null }
 }
 
 /** The marks and the text on one line, for the audit drawer's wide list. */
-export function ClaimLine({ claim, speaker }: { claim: Claim; speaker: string | null }) {
+export function ClaimLine({ claim, speaker }: { claim: Claim; speaker: SpeakerLabel }) {
   return (
     <span className="flex min-w-0 items-baseline gap-2">
       <ClaimMarks claim={claim} speaker={speaker} />
@@ -43,7 +45,7 @@ export function ClaimLine({ claim, speaker }: { claim: Claim; speaker: string | 
 }
 
 /** The marks and the topics as the feed row's header; topics wrap rather than push anything off the edge. */
-function ClaimMeta({ claim, speaker }: { claim: Claim; speaker: string | null }) {
+function ClaimMeta({ claim, speaker }: { claim: Claim; speaker: SpeakerLabel }) {
   return (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
       <ClaimMarks claim={claim} speaker={speaker} />
@@ -58,8 +60,8 @@ function ClaimMeta({ claim, speaker }: { claim: Claim; speaker: string | null })
 
 /** Every claim extracted so far, newest first; a row opens the call that produced it. */
 export function ClaimsFeed({ state, onOpen }: { state: SessionState; onOpen: (target: AuditTarget) => void }) {
-  const resolve = speakerResolver(state.speakers);
-  const lastCall = state.calls.at(-1);
+  const label = speakerLabeller(state.speakers);
+  const lastCall = lastCallOf(state.calls, "extract");
   const last = lastCallLine(lastCall);
   const claims = [...state.claims].reverse();
 
@@ -89,7 +91,7 @@ export function ClaimsFeed({ state, onOpen }: { state: SessionState; onOpen: (ta
                 onClick={() => onOpen({ callId: claim.call_id, claimId: claim.id })}
                 className={`flex w-full flex-col gap-1 px-3 py-2 text-left hover:bg-panel-raised ${FOCUS}`}
               >
-                <ClaimMeta claim={claim} speaker={resolve(claim.speaker_id)} />
+                <ClaimMeta claim={claim} speaker={label(claim.speaker_id)} />
                 {/* Claim and quote take the full column width and wrap; nothing in the feed is cut off. */}
                 <span className="text-ink">{claim.claim}</span>
                 <span className="border-l-2 border-line pl-2 text-xs leading-5 text-ink-dim">&quot;{claim.quote}&quot;</span>
