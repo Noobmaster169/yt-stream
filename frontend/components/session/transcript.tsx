@@ -25,18 +25,22 @@ export function Transcript({ state }: { state: SessionState }) {
 
   const lines = toLines(segments, state.speakers, state.revisions);
   return (
-    <div className="relative h-full">
-      <div ref={box} onScroll={onScroll} className="h-full overflow-y-auto px-4 py-2">
+    <div className="relative flex h-full flex-col">
+      <h2 className="shrink-0 border-b border-line px-3 py-1 text-ink-faint">transcript</h2>
+      <div ref={box} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
         {lines.length === 0 && <p className="text-ink-dim">Waiting for the first words...</p>}
         {lines.map((line) => (
           // The revision is in the key so a relabelled line remounts and its flash plays once; a snapshot resets it to 0.
-          <p key={`${line.key}:${line.revision}`} className={`flex gap-3 py-0.5 leading-6 ${line.revision ? "relabel" : ""}`}>
-            <span className="w-14 shrink-0 text-ink-faint tabular-nums">{formatT(line.t0)}</span>
-            <span className="hidden w-20 shrink-0 text-ink-faint tabular-nums sm:inline">{wallTime(state.session.started_at, line.t0) ?? ""}</span>
+          <p key={`${line.key}:${line.revision}`} className={`flex gap-3 py-1 leading-6 ${line.revision ? "relabel" : ""}`}>
+            {/* Wall time sits under stream time, so the gutter stays narrow and the text keeps the column. */}
+            <span className="flex w-16 shrink-0 flex-col text-ink-faint tabular-nums">
+              <span>{formatT(line.t0)}</span>
+              <span className="text-xs leading-4">{wallTime(state.session.started_at, line.t0) ?? ""}</span>
+            </span>
             <span className="w-8 shrink-0" style={{ color: speakerColor(line.speakerId) }}>
               {line.speakerId ?? "--"}
             </span>
-            <span className="min-w-0 text-ink">{line.text}</span>
+            <span className="min-w-0 break-words text-ink">{line.text}</span>
           </p>
         ))}
       </div>
