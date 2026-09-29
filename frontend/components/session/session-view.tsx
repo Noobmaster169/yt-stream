@@ -16,24 +16,24 @@ export function SessionView({ snapshot, error }: { snapshot: Snapshot; error?: s
   const state = useSessionStream(snapshot);
   const [target, setTarget] = useState<{ callId: number; claimId: number | null } | null>(null);
   return (
-    <main className="grid h-screen grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr_auto] gap-px bg-line">
-      {/* The top band is the video's height: speakers scroll under it on the left, claims scroll beside it on the right. */}
-      <div className="grid grid-cols-1 gap-px lg:h-[calc(40vh+1.5rem+14rem)] lg:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
+    <main className="grid min-h-screen grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_auto_auto] gap-px bg-line lg:h-screen lg:grid-rows-[minmax(0,1fr)_auto]">
+      {/* Three full-height columns on wide screens, so the transcript and the claims read as tall lists instead of a wide strip. Narrower, they stack and the page scrolls. */}
+      <div className="contents lg:grid lg:min-h-0 lg:grid-cols-[minmax(20rem,3fr)_minmax(0,4fr)_minmax(20rem,3.5fr)] lg:gap-px">
         <div className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-px">
           <section className="bg-bg p-3">
             <VideoEmbed videoId={state.session.video_id} />
           </section>
-          <div className="max-h-[25vh] min-h-0 overflow-y-auto bg-bg lg:max-h-none">
+          <div className="max-h-[30vh] min-h-0 overflow-y-auto bg-bg lg:max-h-none">
             <SpeakersPanel state={state} />
           </div>
         </div>
-        <div className="max-h-[35vh] min-h-0 overflow-y-auto bg-bg lg:max-h-none">
+        <section className="h-[70vh] min-h-0 bg-bg lg:h-auto">
+          <Transcript state={state} />
+        </section>
+        <div className="h-[70vh] min-h-0 overflow-y-auto bg-bg lg:h-auto">
           <ClaimsFeed state={state} onOpen={setTarget} />
         </div>
       </div>
-      <section className="min-h-0 bg-bg">
-        <Transcript state={state} />
-      </section>
       <div>
         {error && <p className="truncate bg-panel px-4 py-1 text-bad">{error}</p>}
         <StatusBar state={state} />
