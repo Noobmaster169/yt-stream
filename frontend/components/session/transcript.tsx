@@ -66,17 +66,17 @@ export function Transcript({ state }: { state: SessionState }) {
           const who = label(line.speakerId);
           return (
             // The revision is in the key so a relabelled line remounts and its flash plays once; a snapshot resets it to 0.
-            <p key={`${line.key}:${line.revision}`} className={`flex gap-3 py-1 leading-6 ${line.revision ? "relabel" : ""}`}>
-              {/* Wall time sits under stream time, so the gutter stays narrow and the text keeps the column. */}
-              <span className="flex w-16 shrink-0 flex-col text-ink-faint tabular-nums">
-                <span>{formatT(line.t0)}</span>
-                <span className="text-xs leading-4">{wallTime(state.session.started_at, line.t0) ?? ""}</span>
-              </span>
-              <span className="w-24 shrink-0 truncate" style={{ color: speakerColor(who.id) }} title={who.name ? `${who.id} ${who.name}` : undefined}>
-                {who.name ?? who.id ?? "--"}
-              </span>
-              <span className="min-w-0 break-words text-ink">{line.text}</span>
-            </p>
+            <div key={`${line.key}:${line.revision}`} className={`py-1 ${line.revision ? "relabel" : ""}`}>
+              {/* A small header line (speaker, stream time, wall time) sits above the text so the text gets the full width. */}
+              <div className="flex items-baseline gap-2 text-xs leading-4">
+                <span className="min-w-0 truncate font-medium" style={{ color: speakerColor(who.id) }} title={who.name ? `${who.id} ${who.name}` : undefined}>
+                  {who.name ?? who.id ?? "--"}
+                </span>
+                <span className="shrink-0 text-ink-faint tabular-nums">{formatT(line.t0)}</span>
+                <span className="shrink-0 text-ink-faint tabular-nums">{wallTime(state.session.started_at, line.t0) ?? ""}</span>
+              </div>
+              <p className="break-words leading-6 text-ink">{line.text}</p>
+            </div>
           );
         })}
       </div>
