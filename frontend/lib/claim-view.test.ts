@@ -23,6 +23,7 @@ test("foldTopics keeps the top n of the repeated topics, then the rest, then the
   expect(pinned.top.map((t) => t.value)).toEqual(["a", "b", "c", "f"]);
   expect(pinned.more.map((t) => t.value)).toEqual(["d"]);
   expect(pinned.ones.map((t) => t.value)).toEqual(["e"]);
+  expect(foldTopics(all, ["F"], 2).top.map((t) => t.value)).toEqual(["a", "b", "f"]);
 });
 
 test("watchUrl links to the second, and only when there is a video and a time", () => {

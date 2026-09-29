@@ -51,3 +51,9 @@ test("chips name each active value and link to the view without it", () => {
     { key: "session", value: SID, label: "show: Bloomberg Surveillance", href: "/claims?q=fed&topic=oil&speaker=%28unnamed%29&polarity=bearish" },
   ]);
 });
+
+test("topics are lower-case, like the backend's facets", () => {
+  expect(parseFilters({ topic: ["Oil", "oil", "RATES"] }).topic).toEqual(["oil", "rates"]);
+  expect(toggle(EMPTY_FILTERS, "topic", "Oil").topic).toEqual(["oil"]);
+  expect(toggle({ ...EMPTY_FILTERS, topic: ["oil"] }, "topic", "Oil").topic).toEqual([]);
+});

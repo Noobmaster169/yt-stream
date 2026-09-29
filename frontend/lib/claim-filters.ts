@@ -28,7 +28,9 @@ const KEEP: Record<FilterKey, (v: string) => boolean> = {
 };
 
 const values = (raw: string | string[] | undefined): string[] => (raw === undefined ? [] : Array.isArray(raw) ? raw : [raw]).map((v) => v.trim());
-const clean = (key: FilterKey, raw: string[]): string[] => [...new Set(raw.filter(KEEP[key]))];
+/** The backend lower-cases topic facets and matches topics case-insensitively, so filter state holds them lower-case too. */
+const norm = (key: FilterKey, v: string): string => (key === "topic" ? v.toLowerCase() : v);
+const clean = (key: FilterKey, raw: string[]): string[] => [...new Set(raw.map((v) => norm(key, v)).filter(KEEP[key]))];
 
 /** Lenient on purpose: a hand-edited URL with a bad value renders without that value instead of failing the page. */
 export function parseFilters(sp: Record<string, string | string[] | undefined>): ClaimFilters {
@@ -60,7 +62,8 @@ export function claimsHref(f: ClaimFilters): string {
 
 export function toggle(f: ClaimFilters, key: FilterKey, value: string): ClaimFilters {
   const current = f[key] as string[];
-  return set(f, key, current.includes(value) ? current.filter((v) => v !== value) : [...current, value]);
+  const v = norm(key, value);
+  return set(f, key, current.includes(v) ? current.filter((c) => c !== v) : [...current, v]);
 }
 
 export function set(f: ClaimFilters, key: FilterKey, next: string[]): ClaimFilters {

@@ -15,10 +15,10 @@ export function leanBar(lean: Lean, count: number, max: number): { width: number
 
 /** Raw model topics have a long tail; show the top repeated ones, fold the rest, and never hide an active filter. */
 export function foldTopics(topics: TopicFacet[], active: string[], n = 8): { top: TopicFacet[]; more: TopicFacet[]; ones: TopicFacet[] } {
-  const on = new Set(active);
+  const on = new Set(active.map((a) => a.toLowerCase()));
   const repeated = topics.filter((t) => t.count >= 2);
   const head = new Set(repeated.slice(0, n).map((t) => t.value));
-  const top = topics.filter((t) => head.has(t.value) || on.has(t.value));
+  const top = topics.filter((t) => head.has(t.value) || on.has(t.value.toLowerCase()));
   const shown = new Set(top.map((t) => t.value));
   return {
     top,
