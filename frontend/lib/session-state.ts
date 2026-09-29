@@ -12,6 +12,9 @@ export interface SessionState {
   speakers: Speaker[];
   claims: Claim[];
   calls: CallSummary[];
+  costUsd: number;
+  /** When the page received each live segment (ms); snapshot segments are absent and show at once. */
+  arrivals: Record<number, number>;
   revisions: Record<number, number>;
   lastTurns: TurnsUpdate | null;
   seq: number;
@@ -26,6 +29,8 @@ export function initialState(snapshot: Snapshot): SessionState {
     speakers: snapshot.speakers,
     claims: snapshot.claims,
     calls: snapshot.calls,
+    costUsd: snapshot.cost_usd,
+    arrivals: {},
     revisions: {},
     lastTurns: null,
     seq: snapshot.seq,
@@ -61,13 +66,15 @@ function applyUpdate(state: SessionState, segment: Segment, seq: number): Sessio
   return { ...state, seq, segments: upsert(state.segments, segment), revisions };
 }
 
-export function applyEvent(state: SessionState, event: LiveEvent): SessionState {
+export function applyEvent(state: SessionState, event: LiveEvent, at = 0): SessionState {
   const seq = Math.max(state.seq, event.seq);
   switch (event.type) {
     case "snapshot":
       return { ...initialState(event.data), seq: Math.max(seq, event.data.seq), connection: state.connection };
-    case "segment":
-      return { ...state, seq, segments: upsert(state.segments, event.data) };
+    case "segment": {
+      const arrivals = event.data.id in state.arrivals ? state.arrivals : { ...state.arrivals, [event.data.id]: at };
+      return { ...state, seq, segments: upsert(state.segments, event.data), arrivals };
+    }
     case "segment.updated":
       return applyUpdate(state, event.data, event.seq);
     case "speaker":
@@ -83,8 +90,12 @@ export function applyEvent(state: SessionState, event: LiveEvent): SessionState 
       const added = event.data.filter((c) => !known.has(c.id));
       return { ...state, seq, claims: [...state.claims, ...added].slice(-MAX_CLAIMS) };
     }
-    case "call":
-      return { ...state, seq, calls: [...state.calls.filter((c) => c.id !== event.data.id), event.data].slice(-MAX_CALLS) };
+    case "call": {
+      // A replayed call is in the snapshot's total already; only a call newer than the state adds to it.
+      const known = state.calls.some((c) => c.id === event.data.id);
+      const add = !known && event.seq > state.seq ? (event.data.cost_usd ?? 0) : 0;
+      return { ...state, seq, costUsd: state.costUsd + add, calls: [...state.calls.filter((c) => c.id !== event.data.id), event.data].slice(-MAX_CALLS) };
+    }
   }
 }
 

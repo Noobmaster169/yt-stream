@@ -17,7 +17,7 @@ const session: Snapshot["session"] = {
   created_at: "2026-09-23T00:00:00.000Z",
 };
 const seg = (id: number, t0: number, text = "x"): Segment => ({ id, session_id: "s", t0, t1: t0 + 1, text, words: [] });
-const snapshot: Snapshot = { session, segments: [seg(1, 0), seg(2, 5)], health: null, speakers: [], claims: [], calls: [], seq: 2 };
+const snapshot: Snapshot = { session, segments: [seg(1, 0), seg(2, 5)], health: null, speakers: [], claims: [], calls: [], cost_usd: 0, seq: 2 };
 
 test("initial state comes from the snapshot, connecting", () => {
   const state = initialState(snapshot);
@@ -57,6 +57,7 @@ import { activeSpeakers, resolveSpeaker, speakerResolver, speakersHeading } from
 
 const spk = (speaker_id: string, first_seen_t: number, merged_into: string | null = null): Speaker => ({
   speaker_id, first_seen_t, last_seen_t: first_seen_t, talk_s: 0, merged_into,
+  name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null,
 });
 
 test("speaker events upsert by id and keep first-seen order", () => {
@@ -160,4 +161,27 @@ test("a snapshot event replaces claims and calls too", () => {
   state = applyEvent(state, { seq: 9, type: "snapshot", data: { ...snapshot, claims: [claimAt(7, 90)], calls: [], seq: 9 } });
   expect(state.claims.map((c) => c.id)).toEqual([7]);
   expect(state.calls).toEqual([]);
+});
+
+test("the session cost starts from the snapshot and grows by each newer call once", () => {
+  let state = initialState({ ...snapshot, cost_usd: 0.5 });
+  const call = {
+    id: 9, session_id: "s", step: "name", prompt_version: "v1", model: "haiku", window_t0: 0, window_t1: 30, attempt: 1,
+    input_tokens: 1, output_tokens: 1, cost_usd: 0.25, latency_ms: 1000, error: null, claim_count: 0, created_at: "2026-09-29T00:00:00.000Z",
+  };
+  state = applyEvent(state, { seq: 3, type: "call", data: call });
+  expect(state.costUsd).toBe(0.75);
+  state = applyEvent(state, { seq: 3, type: "call", data: call });
+  expect(state.costUsd).toBe(0.75);
+  state = applyEvent(state, { seq: 4, type: "call", data: { ...call, id: 10, cost_usd: null, error: "llm-proxy unreachable" } });
+  expect(state.costUsd).toBe(0.75);
+});
+
+test("a live segment records when it arrived; a snapshot's segments have no arrival", () => {
+  let state = initialState(snapshot);
+  expect(state.arrivals).toEqual({});
+  state = applyEvent(state, { seq: 3, type: "segment", data: seg(3, 9) }, 12_345);
+  expect(state.arrivals).toEqual({ 3: 12_345 });
+  state = applyEvent(state, { seq: 4, type: "segment", data: seg(3, 9, "again") }, 99_999);
+  expect(state.arrivals).toEqual({ 3: 12_345 });
 });
