@@ -14,12 +14,17 @@ from speech.diarizer import DEFAULT_DIAR_MODEL, Diarizer, PyannoteDiarizer
 from speech.events import SessionEnded, StartMessage
 from speech.recorder import Recorder
 from speech.session import run_session
-from speech.source import FileSource, HlsSource, Source
+from speech.source import FileSource, HlsSource, Source, SourceError, ffmpeg_raw_pcm
 
 
-def build_source(start: StartMessage) -> Source:
+def build_source(start: StartMessage, data_root: Path) -> Source:
     if start.url is not None:
         return HlsSource(start.url)
+    if start.replay_of is not None:
+        recording = data_root / start.replay_of / "audio.raw"
+        if not recording.is_file():
+            raise SourceError(f"no recording for {start.replay_of}")
+        return FileSource(str(recording), speed=start.speed, spawn=ffmpeg_raw_pcm)
     assert start.file is not None
     return FileSource(start.file, speed=start.speed)
 
@@ -72,7 +77,7 @@ def create_app(
             await refuse(ws, describe(error.errors()[0]))
             return
         try:
-            source = build_source(start)
+            source = build_source(start, data_root)
             recorder = Recorder(data_root, start.session_id)
         except Exception as error:  # an unwritable data root must still answer with an event
             await refuse(ws, str(error))

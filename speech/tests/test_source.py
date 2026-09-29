@@ -88,3 +88,20 @@ def test_hls_source_retries_a_failed_resolve():
             source.stop()
     assert len(frames) == 2
     assert len(calls) == 2
+
+
+def test_raw_pcm_spawn_names_the_input_format(monkeypatch):
+    seen = {}
+
+    def fake_popen(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return FakeProc(b"")
+
+    monkeypatch.setattr("speech.source.subprocess.Popen", fake_popen)
+    from speech.source import ffmpeg_raw_pcm
+
+    ffmpeg_raw_pcm("/data/s1/audio.raw")
+    cmd = seen["cmd"]
+    # The format flags must come before -i: they describe the input, which has no header to probe.
+    assert cmd[cmd.index("-i") - 6 : cmd.index("-i")] == ["-f", "s16le", "-ar", "16000", "-ac", "1"]
+    assert cmd[cmd.index("-i") + 1] == "/data/s1/audio.raw"

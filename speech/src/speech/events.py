@@ -28,13 +28,15 @@ class StartMessage(BaseModel):
     session_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     url: str | None = None
     file: str | None = None
+    # A stored session to run again; its id becomes a path under the data root too, hence the same pattern.
+    replay_of: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     speed: float = 1.0
     config: SessionConfig = SessionConfig()
 
     @model_validator(mode="after")
     def exactly_one_source(self) -> "StartMessage":
-        if (self.url is None) == (self.file is None):
-            raise ValueError("exactly one of url or file")
+        if sum(x is not None for x in (self.url, self.file, self.replay_of)) != 1:
+            raise ValueError("exactly one of url, file or replay_of")
         return self
 
 
