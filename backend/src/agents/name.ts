@@ -14,6 +14,8 @@ export const NameOutput = z.object({
 });
 export type NameOutput = z.infer<typeof NameOutput>;
 
+const LOST_RACE = "speaker merged or named more confidently during the call";
+
 export interface NameDeps extends StructuredDeps {
   floor: number;
 }
@@ -30,12 +32,16 @@ export async function runNaming(deps: NameDeps, window: NameWindow, roster: Spea
   const { db, sessionId } = deps;
   const { call, data } = await callStructured(deps, NameOutput, window, renderNameWindow(window, roster));
   if (!data) return { call: calls.toSummary(call, 0), proposals: [], named: [] };
-  const proposals = await names.insertMany(db, sessionId, call.id, judgeProposals(data.proposals, window, roster, deps.floor));
+  // Names are written before the proposals are stored: a stored row is never updated, so its verdict must already
+  // account for a merge or a stronger name that landed while the model was answering.
   const named = new Map<string, Speaker>();
-  for (const p of proposals) {
-    if (p.status !== "accepted") continue;
-    const speaker = await speakers.setName(db, sessionId, p.speaker_id, { name: p.name, role: p.role, confidence: p.confidence, quote: p.quote, callId: call.id });
+  const verdicts = [];
+  for (const p of judgeProposals(data.proposals, window, roster, deps.floor)) {
+    if (p.status !== "accepted") { verdicts.push(p); continue; }
+    const speaker = await speakers.setName(db, sessionId, p.speakerId, { name: p.name, role: p.role, confidence: p.confidence, quote: p.quote, callId: call.id });
     if (speaker) named.set(speaker.speaker_id, speaker);
+    verdicts.push(speaker ? p : { ...p, status: "rejected" as const, reason: LOST_RACE });
   }
+  const proposals = await names.insertMany(db, sessionId, call.id, verdicts);
   return { call: calls.toSummary(call, 0), proposals, named: [...named.values()] };
 }

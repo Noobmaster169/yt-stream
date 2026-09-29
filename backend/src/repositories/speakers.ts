@@ -54,11 +54,16 @@ export interface NewName {
   callId: number;
 }
 
-/** Writes an accepted proposal onto the speaker. The judge has already decided it beats the name held; null for an unknown speaker. */
+/**
+ * Writes an accepted proposal onto the speaker. The judge saw a roster read before the model call, and a merge can land
+ * in between, so the write rechecks: it refuses a label merged away or a name held at equal or higher confidence.
+ * Null when nothing was written.
+ */
 export async function setName(db: Queryable, sessionId: string, speakerId: string, input: NewName): Promise<Speaker | null> {
   const { rows } = await db.query<Row>(
     `update speakers set name = $3, role = $4, name_confidence = $5, name_quote = $6, name_call_id = $7
-     where session_id = $1 and speaker_id = $2 returning ${COLUMNS}`,
+     where session_id = $1 and speaker_id = $2 and merged_into is null and (name is null or name_confidence < $5)
+     returning ${COLUMNS}`,
     [sessionId, speakerId, input.name, input.role, input.confidence, input.quote, input.callId],
   );
   return rows[0] ? toSpeaker(rows[0]) : null;

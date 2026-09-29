@@ -86,6 +86,31 @@ test("setName stores a name with its evidence, and a later upsert keeps it", asy
   });
 });
 
+test("setName refuses a speaker merged away, so the name cannot land on a label nobody reads", async () => {
+  await inRollback(async (tx) => {
+    const s = await newSession(tx);
+    const call = await nameCall(tx, s.id);
+    for (const [id, t] of [["S1", 0], ["S2", 6]] as const) await speakers.upsert(tx, s.id, { speakerId: id, firstSeenT: t, lastSeenT: t + 3 });
+    await speakers.markMerged(tx, s.id, "S2", "S1");
+    expect(await speakers.setName(tx, s.id, "S2", { name: "Cathie Wood", role: null, confidence: 0.9, quote: "I'm Cathie Wood", callId: call.id })).toBeNull();
+    expect((await speakers.get(tx, s.id, "S2"))?.name).toBeNull();
+  });
+});
+
+test("setName refuses a weaker or equal confidence than the name held and accepts a stronger one", async () => {
+  await inRollback(async (tx) => {
+    const s = await newSession(tx);
+    const call = await nameCall(tx, s.id);
+    await speakers.upsert(tx, s.id, { speakerId: "S1", firstSeenT: 0, lastSeenT: 5 });
+    await speakers.setName(tx, s.id, "S1", { name: "Cathie Wood", role: "guest", confidence: 0.8, quote: "I'm Cathie Wood", callId: call.id });
+    expect(await speakers.setName(tx, s.id, "S1", { name: "Tom Keene", role: null, confidence: 0.7, quote: "I'm Tom Keene", callId: call.id })).toBeNull();
+    expect(await speakers.setName(tx, s.id, "S1", { name: "Tom Keene", role: null, confidence: 0.8, quote: "I'm Tom Keene", callId: call.id })).toBeNull();
+    expect((await speakers.get(tx, s.id, "S1"))?.name).toBe("Cathie Wood");
+    expect(await speakers.setName(tx, s.id, "S1", { name: "Cathie Wood", role: "CEO of Ark Invest", confidence: 0.95, quote: "Cathie Wood of Ark", callId: call.id }))
+      .toMatchObject({ name: "Cathie Wood", role: "CEO of Ark Invest", name_confidence: 0.95 });
+  });
+});
+
 test("inheritName gives the survivor the more confident name only", async () => {
   await inRollback(async (tx) => {
     const s = await newSession(tx);
@@ -93,7 +118,9 @@ test("inheritName gives the survivor the more confident name only", async () => 
     for (const [id, t] of [["S1", 0], ["S2", 6], ["S3", 10]] as const) await speakers.upsert(tx, s.id, { speakerId: id, firstSeenT: t, lastSeenT: t + 3 });
     await speakers.setName(tx, s.id, "S2", { name: "Cathie Wood", role: "guest", confidence: 0.9, quote: "I'm Cathie Wood", callId: call.id });
 
-    expect(await speakers.inheritName(tx, s.id, "S2", "S1")).toMatchObject({ speaker_id: "S1", name: "Cathie Wood", role: "guest", name_confidence: 0.9, name_call_id: call.id });
+    expect(await speakers.inheritName(tx, s.id, "S2", "S1")).toMatchObject({
+      speaker_id: "S1", name: "Cathie Wood", role: "guest", name_confidence: 0.9, name_quote: "I'm Cathie Wood", name_call_id: call.id,
+    });
 
     await speakers.setName(tx, s.id, "S3", { name: "Tom Keene", role: "host", confidence: 0.75, quote: "I'm Tom Keene", callId: call.id });
     expect(await speakers.inheritName(tx, s.id, "S3", "S1")).toBeNull();

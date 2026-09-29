@@ -4,6 +4,7 @@ import { closePool } from "../src/db";
 import * as calls from "../src/repositories/calls";
 import * as names from "../src/repositories/names";
 import * as sessions from "../src/repositories/sessions";
+import * as speakers from "../src/repositories/speakers";
 import { inRollback } from "./db";
 
 afterAll(closePool);
@@ -33,6 +34,18 @@ test("insertMany keeps the answer's order; forCall and forSpeaker read them back
     expect(await names.forCall(tx, first.id)).toEqual(stored);
     expect((await names.forSpeaker(tx, s.id, "S1")).map((p) => p.call_id)).toEqual([second.id, first.id]);
     expect(await names.forSpeaker(tx, s.id, "S9")).toEqual([]);
+  });
+});
+
+test("forSpeaker on a survivor also reads the proposals made for labels merged into it, newest first", async () => {
+  await inRollback(async (tx) => {
+    const s = await newSession(tx);
+    const call = await calls.insert(tx, s.id, newCall(0.001));
+    for (const [id, t] of [["S1", 0], ["S2", 6], ["S3", 10]] as const) await speakers.upsert(tx, s.id, { speakerId: id, firstSeenT: t, lastSeenT: t + 3 });
+    const [p1, p2, p3] = await names.insertMany(tx, s.id, call.id, [proposal("S1", "accepted"), proposal("S2", "accepted"), proposal("S3", "accepted")]);
+    await speakers.markMerged(tx, s.id, "S2", "S1");
+    expect((await names.forSpeaker(tx, s.id, "S1")).map((p) => p.id)).toEqual([p2!.id, p1!.id]);
+    expect((await names.forSpeaker(tx, s.id, "S3")).map((p) => p.id)).toEqual([p3!.id]);
   });
 });
 

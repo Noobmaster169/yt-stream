@@ -70,3 +70,29 @@ test("a failing naming call stores an error row and names nobody, without throwi
     expect((await calls.latest(tx, s.id, 10)).map((c) => c.step)).toEqual(["name", "name"]);
   });
 });
+
+test("a merge or a stronger name that lands during the call turns the accepted proposal into a stored rejection", async () => {
+  const reason = "speaker merged or named more confidently during the call";
+  await inRollback(async (tx) => {
+    const { s, roster, window } = await seed(tx);
+    // The roster was read before the call; the tracker merges S2 away while the model is thinking.
+    await speakers.markMerged(tx, s.id, "S2", "S1");
+    const llm = fakeLlm(answer([{ speaker_id: "S2", name: "Cathie Wood", role: null, confidence: 0.93, quote: "Joining us now is Cathie Wood of Ark Invest." }]));
+    const result = await runNaming({ db: tx, llm: llm.client, sessionId: s.id, prompt, floor: 0.7 }, window, roster);
+    expect(result.proposals.map((p) => [p.speaker_id, p.status, p.reason, p.quote_verified])).toEqual([["S2", "rejected", reason, true]]);
+    expect(result.named).toEqual([]);
+    expect(await names.forCall(tx, result.call.id)).toEqual(result.proposals);
+    expect((await speakers.get(tx, s.id, "S2"))?.name).toBeNull();
+  });
+  await inRollback(async (tx) => {
+    const { s, roster, window } = await seed(tx);
+    // An earlier call only supplies a call id for the stronger name S2 inherits while the next call runs.
+    const prior = await runNaming({ db: tx, llm: fakeLlm(answer([])).client, sessionId: s.id, prompt, floor: 0.7 }, window, roster);
+    await speakers.setName(tx, s.id, "S2", { name: "Cathie Wood", role: "guest", confidence: 0.97, quote: "I'm Cathie Wood", callId: prior.call.id });
+    const llm = fakeLlm(answer([{ speaker_id: "S2", name: "Tom", role: null, confidence: 0.8, quote: "Thanks for having me, Tom." }]));
+    const result = await runNaming({ db: tx, llm: llm.client, sessionId: s.id, prompt, floor: 0.7 }, window, roster);
+    expect(result.proposals.map((p) => [p.status, p.reason])).toEqual([["rejected", reason]]);
+    expect(result.named).toEqual([]);
+    expect(await speakers.get(tx, s.id, "S2")).toMatchObject({ name: "Cathie Wood", name_confidence: 0.97 });
+  });
+});

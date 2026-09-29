@@ -46,10 +46,17 @@ export async function insertMany(db: Queryable, sessionId: string, callId: numbe
   return stored;
 }
 
-/** A speaker's proposals, newest first: the drawer reads the latest verdict at the top. */
+/**
+ * A speaker's proposals, newest first: the drawer reads the latest verdict at the top. A survivor also shows the
+ * proposals made for labels merged straight into it, since that evidence is about the same person. Only one hop: a
+ * chain of merges is rare and the drawer is a view of evidence, not the naming decision.
+ */
 export async function forSpeaker(db: Queryable, sessionId: string, speakerId: string, limit = 20): Promise<NameProposal[]> {
   const { rows } = await db.query<Row>(
-    `select ${COLUMNS} from name_proposals where session_id = $1 and speaker_id = $2 order by id desc limit $3`,
+    `select ${COLUMNS} from name_proposals
+     where session_id = $1 and (speaker_id = $2
+       or speaker_id in (select speaker_id from speakers where session_id = $1 and merged_into = $2))
+     order by id desc limit $3`,
     [sessionId, speakerId, limit],
   );
   return rows.map(toProposal);
