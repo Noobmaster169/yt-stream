@@ -23,7 +23,7 @@ and latency behind each claim.
 - [ ] Extraction latency (`latency_ms`) stays under 15 s and the cost per 10 minutes is recorded.
       Partly met: mean 9.9 s, but two calls went over, 15.9 s on the first window and 18.9 s on the 139 s
       catch-up window after the outage. Cost recorded below.
-- [ ] `docs/PROGRESS.md` updated; the branch merged to `main` with `--no-ff`.
+- [x] `docs/PROGRESS.md` updated; the branch merged to `main` with `--no-ff`.
 
 ## Observed
 
