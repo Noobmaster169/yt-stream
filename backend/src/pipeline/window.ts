@@ -33,16 +33,21 @@ export function mmss(t: number): string {
   return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-export function renderLine(line: Line): string {
-  return `[${mmss(line.t0)} ${line.speaker_id ?? "--"}] ${line.text}`;
+const NO_NAMES: ReadonlyMap<string, string> = new Map();
+
+/** `[mm:ss S3]`, or `[mm:ss S3 Jane Doe]` once S3 has a name; the id stays so the model can tell two people of one name apart. */
+export function renderLine(line: Line, names: ReadonlyMap<string, string> = NO_NAMES): string {
+  const id = line.speaker_id ?? "--";
+  const name = line.speaker_id === null ? undefined : names.get(line.speaker_id);
+  return `[${mmss(line.t0)} ${name ? `${id} ${name}` : id}] ${line.text}`;
 }
 
 const NONE = "(none)";
 
 /** The user message: the sections the prompt (agents/prompts/extract) names, in this order. */
-export function renderWindow(window: Window, prior: { claim: string }[]): string {
+export function renderWindow(window: Window, prior: { claim: string }[], names: ReadonlyMap<string, string> = NO_NAMES): string {
   const already = prior.length > 0 ? prior.map((c) => `- ${c.claim}`).join("\n") : NONE;
-  const context = window.context.length > 0 ? window.context.map(renderLine).join("\n") : NONE;
-  const fresh = window.fresh.map(renderLine).join("\n");
+  const context = window.context.length > 0 ? window.context.map((l) => renderLine(l, names)).join("\n") : NONE;
+  const fresh = window.fresh.map((l) => renderLine(l, names)).join("\n");
   return `## already extracted\n${already}\n\n## context (already handled, for reference only)\n${context}\n\n## new lines (extract from these)\n${fresh}`;
 }

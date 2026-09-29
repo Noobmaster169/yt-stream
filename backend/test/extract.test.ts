@@ -108,3 +108,13 @@ test("a session's claims never point at another session", async () => {
     expect((await claims.latest(tx, a.id, 10)).map((c) => c.session_id)).toEqual([a.id]);
   });
 });
+
+test("names reach the window after the speaker id, and the evidence check still reads the words alone", async () => {
+  await inRollback(async (tx) => {
+    const s = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    const llm = fakeLlm(answer([fed]));
+    const result = await runExtraction({ db: tx, llm: llm.client, sessionId: s.id, prompt }, window, [], new Map([["S11", "Cathie Wood"]]));
+    expect(llm.requests[0]?.user).toContain("[00:30 S11 Cathie Wood] The Fed will cut in December, I think");
+    expect(result.claims.map((c) => [c.speaker_id, c.status])).toEqual([["S11", "ok"]]);
+  });
+});

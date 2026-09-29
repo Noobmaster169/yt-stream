@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { CallDetail, Claim, LiveEvent, Snapshot } from "./schemas";
+import { CallDetail, Claim, LiveEvent, Snapshot, SpeakerDetail } from "./schemas";
 
 const claim = {
   id: 1, session_id: "s", call_id: 7, speaker_id: "S1", t0: 12, t1: 15, claim: "Rates will fall.", topics: ["rates"],
@@ -27,4 +27,13 @@ test("an older backend's snapshot without claims and calls parses with both empt
   const parsed = Snapshot.parse({ session, segments: [], health: null, speakers: [], seq: 0 });
   expect(parsed.claims).toEqual([]);
   expect(parsed.calls).toEqual([]);
+});
+
+test("an older backend's snapshot, speaker detail and call detail still parse, with the phase 4 fields defaulted", () => {
+  const session = { id: "s", source_url: null, source_file: "x", video_id: null, status: "live", started_at: null, stopped_at: null, config: {}, models: {}, error: null, created_at: "2026-09-29T00:00:00.000Z" };
+  const oldSpeaker = { speaker_id: "S1", first_seen_t: 0, last_seen_t: 1, talk_s: 1, merged_into: null };
+  const parsed = Snapshot.parse({ session, segments: [], health: null, speakers: [oldSpeaker], claims: [], calls: [], seq: 0 });
+  expect(parsed.cost_usd).toBe(0);
+  expect(parsed.speakers[0]).toMatchObject({ name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null });
+  expect(SpeakerDetail.parse({ speaker: oldSpeaker, windows: [] }).proposals).toEqual([]);
 });

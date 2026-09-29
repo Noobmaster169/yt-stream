@@ -66,6 +66,8 @@ export function createSpeakerTracker({ db, hub, sessionId }: { db: Queryable; hu
       timeline = addAlias(timeline, event.speaker_id, event.into);
       const gone = await speakers.markMerged(db, sessionId, event.speaker_id, event.into);
       if (gone) hub.publish(sessionId, { type: "speaker", data: gone });
+      // The survivor keeps the more confident name; refresh below publishes it with the widened range.
+      await speakers.inheritName(db, sessionId, event.speaker_id, event.into);
       const kept = await speakers.get(db, sessionId, event.into);
       const range = kept && {
         first: Math.min(kept.first_seen_t, gone?.first_seen_t ?? kept.first_seen_t),

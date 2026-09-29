@@ -1,14 +1,14 @@
 # Progress
 
-Current phase: **4, names and polish**. Phases 1 to 3 are done (`docs/phases/`).
+Current phase: **5, replay and deploy**. Phases 1 to 4 are done (`docs/phases/`).
 
 ## Phases
 
 1. Thinnest slice: ASR only, transcript under the video. Done 2026-09-23.
 2. Speakers: windowed diarization, registry, turns, speakers panel. Done 2026-09-27.
 3. Claims: extraction, evidence check, claims feed, audit drawer. Done 2026-09-28.
-4. Names and polish: naming, merges, topics, delay slider, status bar. Current, not started.
-5. Replay and deploy: file input, compare page, compose on the box. Not started.
+4. Names and polish: naming, merges, topics, delay slider, status bar. Done 2026-09-29 (walked on a replay).
+5. Replay and deploy: file input, compare page, compose on the box. Current, not started.
 
 ## Deployed
 
@@ -29,7 +29,6 @@ Anything found outside the current phase's scope is written here, not built.
   the speech tests over when upgrading.
 - Speech logs an unhandled `WebSocketDisconnect` traceback on stop, when it sends
   `session.ended` after the backend has closed the socket; catch it.
-- Names, roles and confidence columns come in phase 4.
 - Overlapping speech is flattened by pyannote's exclusive view, so each word has one speaker by design.
 - Nothing reads the `turns` table yet; it is audit data for the phase 3 drawer.
 - A diarizer exception ends the whole session with an error, and ASR stops with it. Decide
@@ -49,10 +48,7 @@ Anything found outside the current phase's scope is written here, not built.
 - The relabel flash compares stored speakers, not displayed ones: a word with no speaker is drawn
   in its neighbour's colour, and when a later window gives it another speaker its colour changes
   without a flash. Compare the folded, resolved ids of the segment before and after instead.
-- The speaker side of the audit drawer (turn list, name proposals) waits for names in phase 4; the
-  speakers panel's scores stand in.
-- Session cost in the status bar needs a per-session total from the API; phase 4.
-- Prompt names are not substituted into the window until phase 4 gives speakers names.
+- The speaker drawer has name proposals and match scores; the turn list is still not shown, and the `turns` table is still unread.
 - A claim keeps the speaker its quote's line had at extraction time; a later relabel of that line
   does not re-attribute the claim. The drawer shows the window as it was.
 - `llm_calls.input_tokens` is the proxy's uncached count and excludes cache reads, so the drawer shows
@@ -65,3 +61,11 @@ Anything found outside the current phase's scope is written here, not built.
   leaves the clone at the target commit and the next cron run sees nothing to do. The 2026-09-28
   deploy of phase 3 died this way (the script overwrote itself, fixed since) and had to be finished
   by hand. Deploy from a marker of the last successful commit instead of the clone's HEAD.
+- The naming loop asks about every unnamed speaker in the window each minute; a speaker who is never introduced costs one `sonnet` call a minute while they talk. Consider backing off per speaker after N empty answers.
+- Phase 4 was walked on a replay of the phase 3 transcript, because the box's SSH port was unreachable from this network on
+  2026-09-29. On the next live session, watch a name arrive on an open page over SSE, and the status bar's `proxy` turn red
+  while the proxy is stopped.
+- `haiku` on the `claude -p` rail thinks for 40 to 105 s per naming call and the proxy's `claudecli` provider takes no thinking
+  controls; naming defaults to `sonnet` for that reason. Revisit if the proxy gains an effort setting for that provider.
+- A name given on weak evidence (addressed mid-answer, 0.75 to 0.80) labels every line and claim of that speaker. Consider a
+  higher floor for the "addressed by name" kind of evidence, or showing names under 0.85 with a marker.

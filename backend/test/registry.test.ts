@@ -30,3 +30,11 @@ test("versions sort numerically, and a bad file or version is a terminal error n
   expect(() => loadPrompt("name", "latest", dir)).toThrow(/not a prompt version/);
   expect(() => listVersions("missing", dir)).toThrow(/no prompts for step "missing"/);
 });
+
+test("extract v2 is the latest extract prompt and documents the named prefix", () => {
+  expect(latestVersion("extract")).toBe("v2");
+  const prompt = loadPrompt("extract", "v2");
+  expect(prompt).toMatchObject({ step: "extract", version: "v2", model: "sonnet" });
+  expect(prompt.text).toContain("[mm:ss S3 Jane Doe]");
+  expect(prompt.text).toContain("{{schema}}");
+});

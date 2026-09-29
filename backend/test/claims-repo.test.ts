@@ -54,3 +54,22 @@ test("claims keep input order, list filters by t0 but keeps unverified ones, lat
     expect(await claims.insertMany(tx, s.id, call.id, [])).toEqual([]);
   });
 });
+
+test("topicCounts counts the topics of claims timed in range, lower-cased, skipping duplicates and untimed claims", async () => {
+  await inRollback(async (tx) => {
+    const s = await newSession(tx);
+    const call = await calls.insert(tx, s.id, newCall());
+    const at = (t0: number, topics: string[], status: claims.NewClaim["status"] = "ok"): claims.NewClaim => ({
+      ...newClaim(`claim at ${t0} ${topics.join(" ")}`, status), t0: status === "unverified" ? null : t0, t1: status === "unverified" ? null : t0 + 2, topics,
+    });
+    await claims.insertMany(tx, s.id, call.id, [
+      at(10, ["rates", "fed"]), at(20, ["Rates"]), at(30, ["oil"]), at(40, ["rates"], "duplicate"), at(0, ["gold"], "unverified"), at(900, ["rates"]),
+    ]);
+    expect(await claims.topicCounts(tx, s.id, { from: 0, to: 600 })).toEqual([
+      { topic: "rates", count: 2 },
+      { topic: "fed", count: 1 },
+      { topic: "oil", count: 1 },
+    ]);
+    expect(await claims.topicCounts(tx, s.id, { from: 0, to: 600, limit: 1 })).toEqual([{ topic: "rates", count: 2 }]);
+  });
+});

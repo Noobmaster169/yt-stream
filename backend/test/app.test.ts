@@ -13,6 +13,7 @@ import { createHub } from "../src/realtime/hub";
 import * as calls from "../src/repositories/calls";
 import * as claims from "../src/repositories/claims";
 import * as diarization from "../src/repositories/diarization";
+import * as names from "../src/repositories/names";
 import * as sessions from "../src/repositories/sessions";
 import * as speakers from "../src/repositories/speakers";
 import { readSse } from "./sse";
@@ -199,4 +200,45 @@ test("POST /sessions rejects an extraction config it cannot honour", async () =>
   const badPrompt = await request(app).post("/sessions").set(auth).send({ url: URL, config: { extract_prompt: "v99" } });
   expect(badPrompt.status).toBe(400);
   expect(badPrompt.body.error).toMatch(/v99/);
+});
+
+test("GET /sessions/:id/topics counts topics in a range, 400 for a bad range, 404 for an unknown session", async () => {
+  const row = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  const call = await seedCall(row.id);
+  await claims.insertMany(getPool(), row.id, call.id, [
+    { speakerId: "S1", t0: 10, t1: 12, claim: "a", topics: ["rates", "fed"], polarity: "bearish", quote: "q", quoteVerified: true, status: "ok" },
+    { speakerId: "S1", t0: 20, t1: 22, claim: "b", topics: ["rates"], polarity: "none", quote: "q", quoteVerified: true, status: "ok" },
+    { speakerId: "S1", t0: 700, t1: 702, claim: "c", topics: ["oil"], polarity: "none", quote: "q", quoteVerified: true, status: "ok" },
+  ]);
+  const res = await request(app).get(`/sessions/${row.id}/topics?from=0&to=600`).set(auth);
+  expect(res.status).toBe(200);
+  expect(res.body).toEqual({ from: 0, to: 600, topics: [{ topic: "rates", count: 2 }, { topic: "fed", count: 1 }] });
+  expect((await request(app).get(`/sessions/${row.id}/topics?from=x`).set(auth)).status).toBe(400);
+  expect((await request(app).get(`/sessions/${row.id}/topics?limit=0`).set(auth)).status).toBe(400);
+  expect((await request(app).get(`/sessions/${randomUUID()}/topics`).set(auth)).status).toBe(404);
+});
+
+test("a speaker's detail and a naming call's detail carry the name proposals; the snapshot carries the session cost", async () => {
+  const row = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  await speakers.upsert(getPool(), row.id, { speakerId: "S1", firstSeenT: 0, lastSeenT: 5, talkS: 5 });
+  const call = await seedCall(row.id);
+  await seedCall(row.id, "llm-proxy unreachable");
+  await names.insertMany(getPool(), row.id, call.id, [
+    { speakerId: "S1", name: "Cathie Wood", role: null, confidence: 0.9, quote: "rates will fall", quoteVerified: true, status: "accepted", reason: null },
+  ]);
+  const detail = await request(app).get(`/sessions/${row.id}/speakers/S1`).set(auth);
+  expect(detail.body.proposals.map((p: { name: string; status: string }) => [p.name, p.status])).toEqual([["Cathie Wood", "accepted"]]);
+  const callDetail = await request(app).get(`/calls/${call.id}`).set(auth);
+  expect(callDetail.body.proposals).toHaveLength(1);
+  const snapshot = await request(app).get(`/sessions/${row.id}`).set(auth);
+  expect(snapshot.body.cost_usd).toBeCloseTo(0.001);
+});
+
+test("POST /sessions rejects a naming config it cannot honour", async () => {
+  const badFloor = await request(app).post("/sessions").set(auth).send({ url: URL, config: { name_floor: 3 } });
+  expect(badFloor.status).toBe(400);
+  expect(badFloor.body.error).toMatch(/name_floor/);
+  const badPrompt = await request(app).post("/sessions").set(auth).send({ url: URL, config: { name_prompt: "v99" } });
+  expect(badPrompt.status).toBe(400);
+  expect(badPrompt.body.error).toMatch(/name prompt v99/);
 });

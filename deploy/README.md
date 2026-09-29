@@ -42,6 +42,8 @@ when the commit changed it rebuilds the api image when `backend/` changed, the p
 when `proxy/` changed, and restarts speech when `speech/` changed. It never writes `.env`
 and never touches Postgres data. Since phase 3 the stack also needs `CLAUDE_CODE_OAUTH_TOKEN`
 in `~/yt-stream/.env` or every extraction call is stored as failed; see step 7 below.
+Since phase 4, until the box's backend has rolled forward, the new frontend's topics panel
+shows a 404 error in red. Everything else degrades quietly.
 
 Restart speech by hand (the `[p]` keeps the pattern from matching your own shell; the
 runner script starts it again within five seconds):

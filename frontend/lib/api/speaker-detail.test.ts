@@ -2,7 +2,11 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { fetchSpeakerDetail } from "./speaker-detail";
 
-const detail = { speaker: { speaker_id: "S1", first_seen_t: 0, last_seen_t: 5, talk_s: 4, merged_into: null }, windows: [] };
+const detail = {
+  speaker: { speaker_id: "S1", first_seen_t: 0, last_seen_t: 5, talk_s: 4, merged_into: null, name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null },
+  windows: [],
+  proposals: [],
+};
 
 function answer(status: number, body: unknown) {
   const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status }));

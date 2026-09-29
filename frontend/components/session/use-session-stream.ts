@@ -5,10 +5,10 @@ import { useEffect, useReducer } from "react";
 import { LiveEvent, type Snapshot } from "@/lib/api/schemas";
 import { applyEvent, initialState, setConnection, type Connection, type SessionState } from "@/lib/session-state";
 
-type Action = { kind: "event"; event: LiveEvent } | { kind: "connection"; value: Connection };
+type Action = { kind: "event"; event: LiveEvent; at: number } | { kind: "connection"; value: Connection };
 
 function reduce(state: SessionState, action: Action): SessionState {
-  return action.kind === "event" ? applyEvent(state, action.event) : setConnection(state, action.value);
+  return action.kind === "event" ? applyEvent(state, action.event, action.at) : setConnection(state, action.value);
 }
 
 const TYPES = ["snapshot", "segment", "segment.updated", "turns", "speaker", "health", "session", "call", "claims.new"] as const;
@@ -35,7 +35,7 @@ export function useSessionStream(snapshot: Snapshot): SessionState {
         console.warn("event outside the contract", parsed.error.issues[0]);
         return;
       }
-      dispatch({ kind: "event", event: parsed.data });
+      dispatch({ kind: "event", event: parsed.data, at: Date.now() });
     };
     for (const type of TYPES) source.addEventListener(type, onEvent);
     source.onopen = () => dispatch({ kind: "connection", value: "open" });

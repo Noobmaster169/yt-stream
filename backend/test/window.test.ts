@@ -42,3 +42,10 @@ test("rendering: mm:ss, the speaker tag, the sections", () => {
   );
   expect(renderWindow({ context: [], fresh: [line(0, 1, "a")], t0: 0, t1: 1 }, [])).toContain("## already extracted\n(none)\n\n## context (already handled, for reference only)\n(none)");
 });
+
+test("renderLine puts a known name after the id, and leaves unnamed and unlabelled lines as they were", () => {
+  const names = new Map([["S3", "Cathie Wood"]]);
+  expect(renderLine({ segment_id: 1, t0: 65, t1: 70, speaker_id: "S3", text: "Rates will fall." }, names)).toBe("[01:05 S3 Cathie Wood] Rates will fall.");
+  expect(renderLine({ segment_id: 1, t0: 65, t1: 70, speaker_id: "S4", text: "Yes." }, names)).toBe("[01:05 S4] Yes.");
+  expect(renderLine({ segment_id: 1, t0: 65, t1: 70, speaker_id: null, text: "Music." }, names)).toBe("[01:05 --] Music.");
+});

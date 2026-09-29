@@ -17,13 +17,18 @@ export async function buildSnapshot(db: Queryable, hub: Hub, session: Session): 
   const latestHealth = hub.latest(session.id, "health");
   // The row was read before the caller subscribed; a session event since then is newer and would not be replayed.
   const latestSession = hub.latest(session.id, "session");
+  const recentCalls = await calls.latest(db, session.id, SNAPSHOT_CALLS);
+  // The total stops at the newest call in the snapshot. A call inserted after that read is in neither, and its live
+  // event adds its cost once; a call in the snapshot is known to the page, which then adds nothing for its event.
+  const costUsd = await calls.totalCost(db, session.id, recentCalls.at(-1)?.id ?? 0);
   return {
     session: latestSession?.type === "session" ? latestSession.data : session,
     segments: await segments.latest(db, session.id, SNAPSHOT_SEGMENTS),
     health: latestHealth?.type === "health" ? latestHealth.data : null,
     speakers: await speakers.list(db, session.id),
     claims: await claims.latest(db, session.id, SNAPSHOT_CLAIMS),
-    calls: await calls.latest(db, session.id, SNAPSHOT_CALLS),
+    cost_usd: costUsd,
+    calls: recentCalls,
     seq,
   };
 }
