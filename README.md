@@ -32,7 +32,7 @@ cd frontend && pnpm install && pnpm dev
 The compose stack now includes the llm-proxy; set `CLAUDE_CODE_OAUTH_TOKEN` in `backend/.env`
 (`claude setup-token`) or every extraction call is stored as failed.
 
-Extraction uses `sonnet` and naming uses `haiku` through the same proxy; both are per-session settings (`docs/phases/phase-04-names.md`).
+Extraction and naming both use `sonnet` through the same proxy; both are per-session settings (`docs/phases/phase-04-names.md`).
 
 Tests: `pytest` in `speech/`, `pnpm test` in `backend/` (needs the compose Postgres), `pnpm test` in `frontend/`.
 
