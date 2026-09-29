@@ -269,11 +269,11 @@ test("GET /claims gathers repeated keys, filters across sessions, and refuses ba
   }
 });
 
-test("replay makes a new session of the same video with merged config and speed 0 by default", async () => {
+test("replay makes a new session of the same video with merged config and speed 0 by default; a speed in the config is ignored", async () => {
   const original = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: { match_threshold: 0.6, extract_model: "haiku" } });
   await sessions.setStatus(getPool(), original.id, "stopped");
 
-  const replay = await request(app).post(`/sessions/${original.id}/replay`).set(auth).send({ config: { match_threshold: 0.65, extract_model: null } });
+  const replay = await request(app).post(`/sessions/${original.id}/replay`).set(auth).send({ config: { match_threshold: 0.65, extract_model: null, speed: -1 } });
   expect(replay.status).toBe(201);
   expect(replay.body.id).not.toBe(original.id);
   expect(replay.body.replay_of).toBe(original.id);
