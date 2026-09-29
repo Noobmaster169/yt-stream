@@ -75,4 +75,4 @@ Anything found outside the current phase's scope is written here, not built.
   Collect frames first and label a few hundred before wiring it into naming.
 - Topics are free text from the model; near-duplicates (`polls`, `polling`, `politics`, `us politics`) split the
   explorer's topic counts. An alias table or a fixed vocabulary would merge them.
-- A fast replay runs its claim and naming calls behind the audio, while diarization has already relabelled later lines; a run can see a speaker label a live run would only have got later. Minor for comparisons; note it when a replay's speakers disagree with its claims.
+- A fast replay runs its claim and naming calls behind the audio, so a run sees the speaker names, merges and diarization relabels from past its `upTo` that a live run would only have got later. Minor for comparisons; note it when a replay's speakers disagree with its claims (see the phase 5 note).

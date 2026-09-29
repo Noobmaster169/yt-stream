@@ -45,4 +45,8 @@ Decisions:
 - A replay keeps the original's `source_file` as its label (spec amended).
 - `sameAudio` looks one level deep only, so a replay of a replay compared with the root shows the warning.
 
+Known difference: a fast replay's runs trail the audio, and each reads only lines up to its `upTo` but the speaker
+roster as it is now. Names, merges and relabels from later in the stream are visible to it, so a fast replay's calls
+differ a little from a live run's (deferred in `docs/PROGRESS.md`).
+
 Not seen yet: a real replay end to end. Speech runs on the box's GPU, so that is the live QA.
