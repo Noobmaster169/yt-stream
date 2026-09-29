@@ -3,6 +3,7 @@ import { createApp } from "./app";
 import { config } from "./config";
 import { closePool, getPool } from "./db";
 import { extractorFactory } from "./ingest/extractor";
+import { namerFactory } from "./ingest/namer";
 import { createSessionRunner } from "./ingest/session-runner";
 import { wsSpeechConnector } from "./ingest/speech-client";
 import { childLogger } from "./lib/logger";
@@ -13,7 +14,8 @@ const log = childLogger({ module: "api" });
 
 const db = getPool();
 const hub = createHub(config.SSE_RING_CAPACITY);
-const runner = createSessionRunner({ db, hub, connect: wsSpeechConnector(config.SPEECH_URL), extractor: extractorFactory(proxyLlmClient()) });
+const llm = proxyLlmClient();
+const runner = createSessionRunner({ db, hub, connect: wsSpeechConnector(config.SPEECH_URL), loops: [extractorFactory(llm), namerFactory(llm)] });
 const app = createApp({ db, hub, runner });
 
 // This process starts with an empty hub and runner, so no row it inherits as live can still be served.

@@ -9,6 +9,7 @@ import { createHub } from "../src/realtime/hub";
 import * as calls from "../src/repositories/calls";
 import * as segments from "../src/repositories/segments";
 import * as sessions from "../src/repositories/sessions";
+import * as speakersRepo from "../src/repositories/speakers";
 import { inRollback } from "./db";
 
 afterAll(closePool);
@@ -146,5 +147,22 @@ test("flush waits for the tick in flight and then extracts what arrived meanwhil
 
     expect(requests).toHaveLength(2);
     expect(requests[1]?.user).toContain("[00:30 S1] oil is up");
+  });
+});
+
+test("the extractor puts known names into its window", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const s = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await say(tx, s.id, 0, "rates will fall", "S1");
+    await speakersRepo.upsert(tx, s.id, { speakerId: "S1", firstSeenT: 0, lastSeenT: 5 });
+    const call = await calls.insert(tx, s.id, {
+      step: "name", promptVersion: "v1", model: "haiku", windowT0: 0, windowT1: 5, attempt: 1, input: "x", output: null, parsed: null,
+      inputTokens: null, outputTokens: null, costUsd: null, latencyMs: 1, error: null,
+    });
+    await speakersRepo.setName(tx, s.id, "S1", { name: "Tom Keene", role: "host", confidence: 0.9, quote: "x", callId: call.id });
+    const llm = fakeLlm(claimsAnswer("rates will fall"));
+    await createExtractor({ db: tx, hub, sessionId: s.id, llm: llm.client, config, timers: fakeTimers() }).tick();
+    expect(llm.requests[0]?.user).toContain("[00:00 S1 Tom Keene] rates will fall");
   });
 });

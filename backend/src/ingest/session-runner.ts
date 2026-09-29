@@ -6,7 +6,7 @@ import type { Hub } from "../realtime/hub";
 import * as events from "../repositories/events";
 import * as segments from "../repositories/segments";
 import * as sessions from "../repositories/sessions";
-import type { Extractor, ExtractorFactory } from "./extractor";
+import type { Loop, LoopFactory } from "./loop";
 import { createSpeakerTracker, type SpeakerTracker } from "./speaker-tracker";
 import type { SpeechConnector, SpeechLink } from "./speech-client";
 
@@ -19,27 +19,28 @@ export interface SessionRunner {
 }
 
 /** Persist first, publish second: what the browser sees is always already stored. */
-export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: SpeechConnector; extractor?: ExtractorFactory }): SessionRunner {
-  const { db, hub, connect, extractor } = deps;
+export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: SpeechConnector; loops?: LoopFactory[] }): SessionRunner {
+  const { db, hub, connect } = deps;
+  const factories = deps.loops ?? [];
   const links = new Map<string, SpeechLink>();
   const seqs = new Map<string, number>();
   const pending = new Map<string, Promise<Session>>();
   const trackers = new Map<string, SpeakerTracker>();
-  const extractors = new Map<string, Extractor>();
+  const loops = new Map<string, Loop[]>();
 
   const publishSession = (session: Session) => hub.publish(session.id, { type: "session", data: session });
 
   const release = (sessionId: string): boolean => {
     seqs.delete(sessionId);
     trackers.delete(sessionId);
-    const ex = extractors.get(sessionId);
-    extractors.delete(sessionId);
-    if (ex) {
-      // The tail since the last tick is extracted once more, detached: a stop must not wait on a model.
-      void ex
+    const own = loops.get(sessionId) ?? [];
+    loops.delete(sessionId);
+    for (const loop of own) {
+      // The tail since the last tick is handled once more, detached: a stop must not wait on a model.
+      void loop
         .flush()
-        .catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "final extraction failed"))
-        .finally(() => ex.stop());
+        .catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "final loop run failed"))
+        .finally(() => loop.stop());
     }
     return links.delete(sessionId);
   };
@@ -109,9 +110,9 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
       config: session.config,
     };
     // Built before the socket opens: a bad config or a missing prompt version fails the start with nothing to clean up.
-    let ex: Extractor | null = null;
+    let own: Loop[];
     try {
-      ex = extractor?.({ db, hub, sessionId, config: session.config }) ?? null;
+      own = factories.map((factory) => factory({ db, hub, sessionId, config: session.config })).filter((loop): loop is Loop => loop !== null);
     } catch (error) {
       publishSession(await sessions.setStatus(db, sessionId, "degraded"));
       throw error;
@@ -125,9 +126,9 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
         onClose: (reason) => onClose(sessionId, reason),
       });
       links.set(sessionId, link);
-      if (ex) {
-        extractors.set(sessionId, ex);
-        ex.start();
+      if (own.length > 0) {
+        loops.set(sessionId, own);
+        for (const loop of own) loop.start();
       }
     } catch (error) {
       seqs.delete(sessionId);

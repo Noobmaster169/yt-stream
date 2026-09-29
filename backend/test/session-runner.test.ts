@@ -7,6 +7,7 @@ import type { Extractor, ExtractorFactory } from "../src/ingest/extractor";
 import { createSessionRunner } from "../src/ingest/session-runner";
 import { TerminalError } from "../src/lib/errors";
 import { createHub } from "../src/realtime/hub";
+import * as callsRepo from "../src/repositories/calls";
 import * as events from "../src/repositories/events";
 import * as segments from "../src/repositories/segments";
 import * as sessions from "../src/repositories/sessions";
@@ -275,7 +276,7 @@ test("the extractor starts with the link, and stop flushes it once before stoppi
     const hub = createHub(100);
     const speech = fakeSpeech([started], { closeAfter: false });
     const extractors = fakeExtractors();
-    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector, extractor: extractors.factory });
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector, loops: [extractors.factory] });
     const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: { extract_model: "haiku" } });
     await runner.start(created.id);
     await speech.done;
@@ -292,7 +293,7 @@ test("a session speech ends, or drops, flushes and stops the extractor too", asy
     const hub = createHub(100);
     const ended = fakeSpeech([started, { type: "session.ended", reason: "source_ended", message: "" }]);
     const extractors = fakeExtractors();
-    const runner = createSessionRunner({ db: tx, hub, connect: ended.connector, extractor: extractors.factory });
+    const runner = createSessionRunner({ db: tx, hub, connect: ended.connector, loops: [extractors.factory] });
     const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
     await runner.start(created.id);
     await ended.done;
@@ -309,13 +310,54 @@ test("a factory that refuses the config fails the start before any socket opens"
       db: tx,
       hub,
       connect: speech.connector,
-      extractor: () => {
-        throw new TerminalError("no prompt extract/v99");
-      },
+      loops: [
+        () => {
+          throw new TerminalError("no prompt extract/v99");
+        },
+      ],
     });
     const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: { extract_prompt: "v99" } });
     await expect(runner.start(created.id)).rejects.toThrow(/v99/);
     expect(speech.starts).toHaveLength(0);
     expect((await sessions.get(tx, created.id))?.status).toBe("degraded");
+  });
+});
+
+test("every loop starts with the link, and a stop flushes and stops each", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const speech = fakeSpeech([started], { closeAfter: false });
+    const first = fakeExtractors();
+    const second = fakeExtractors();
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector, loops: [first.factory, () => null, second.factory] });
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    await runner.start(created.id);
+    await speech.done;
+    await runner.stop(created.id);
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const loop of [first, second]) expect(loop.log).toEqual([`start ${created.id}`, `flush ${created.id}`, `stop ${created.id}`]);
+  });
+});
+
+test("a merge carries the absorbed speaker's name to the survivor and publishes it", async () => {
+  await inRollback(async (tx) => {
+    const hub = createHub(100);
+    const seen: LiveEvent[] = [];
+    const created = await sessions.create(tx, { sourceUrl: URL, sourceFile: null, config: {} });
+    hub.subscribe(created.id, (e) => seen.push(e));
+    const call = await callsRepo.insert(tx, created.id, {
+      step: "name", promptVersion: "v1", model: "haiku", windowT0: 0, windowT1: 10, attempt: 1, input: "x", output: null, parsed: null,
+      inputTokens: null, outputTokens: null, costUsd: null, latencyMs: 1, error: null,
+    });
+    await speakersRepo.upsert(tx, created.id, { speakerId: "S1", firstSeenT: 0, lastSeenT: 5 });
+    await speakersRepo.upsert(tx, created.id, { speakerId: "S2", firstSeenT: 6, lastSeenT: 9 });
+    await speakersRepo.setName(tx, created.id, "S2", { name: "Cathie Wood", role: null, confidence: 0.9, quote: "I'm Cathie Wood", callId: call.id });
+    const speech = fakeSpeech([started, { type: "speaker.merged", speaker_id: "S2", into: "S1", score: 0.8 }]);
+    const runner = createSessionRunner({ db: tx, hub, connect: speech.connector });
+    await runner.start(created.id);
+    await speech.done;
+    expect((await speakersRepo.get(tx, created.id, "S1"))?.name).toBe("Cathie Wood");
+    const survivor = seen.flatMap((e) => (e.type === "speaker" && e.data.speaker_id === "S1" ? [e.data] : [])).at(-1);
+    expect(survivor).toMatchObject({ name: "Cathie Wood" });
   });
 });
