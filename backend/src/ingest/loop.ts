@@ -8,6 +8,8 @@ export interface Loop {
   tick(upTo?: number): Promise<void>;
   /** Waits for the queue; a loop made with finalRun then runs once more over everything, so the tail is not lost. */
   flush(): Promise<void>;
+  /** Drops the runs queued so far that have not started; the one in flight finishes, and later ticks run as usual. */
+  cancelQueued(): void;
   /** Nothing runs after this, including what is still queued. */
   stop(): void;
 }
@@ -23,10 +25,13 @@ export function createLoop(run: (upTo: number) => Promise<void>, opts: { interva
   let queue: Promise<void> = Promise.resolve();
   let next = opts.intervalS;
   let stopped = false;
+  // Bumped by cancelQueued: a run queued under an older generation is skipped when its turn comes.
+  let generation = 0;
 
   function tick(upTo = Number.POSITIVE_INFINITY): Promise<void> {
+    const queuedIn = generation;
     // Runs log their own failures; one that throws anyway must not wedge the queue.
-    queue = queue.then(() => (stopped ? undefined : run(upTo))).catch(() => undefined);
+    queue = queue.then(() => (stopped || queuedIn !== generation ? undefined : run(upTo))).catch(() => undefined);
     return queue;
   }
 
@@ -45,6 +50,9 @@ export function createLoop(run: (upTo: number) => Promise<void>, opts: { interva
         await seen;
       } while (seen !== queue);
       if (opts.finalRun && !stopped) await tick();
+    },
+    cancelQueued() {
+      generation++;
     },
     stop() {
       stopped = true;

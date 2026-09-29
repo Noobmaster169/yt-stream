@@ -30,13 +30,16 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
 
   const publishSession = (session: Session) => hub.publish(session.id, { type: "session", data: session });
 
-  const release = (sessionId: string): boolean => {
+  // `cancel` is a user's stop: the stream-time runs a fast replay has queued are dropped, not paid for.
+  const release = (sessionId: string, opts: { cancel?: boolean } = {}): boolean => {
     seqs.delete(sessionId);
     trackers.delete(sessionId);
     const own = loops.get(sessionId) ?? [];
     loops.delete(sessionId);
     for (const loop of own) {
-      // The tail since the last tick is handled once more, detached: a stop must not wait on a model.
+      // A stop keeps only the run in flight and the final pass over everything (extractor only); an end drains the
+      // whole queue, so a finished replay's claims keep arriving. Detached either way: a stop must not wait on a model.
+      if (opts.cancel) loop.cancelQueued();
       void loop
         .flush()
         .catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "final loop run failed"))
@@ -158,7 +161,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
     },
     async stop(sessionId) {
       const link = links.get(sessionId);
-      release(sessionId);
+      release(sessionId, { cancel: true });
       const session = await sessions.setStatus(db, sessionId, "stopped");
       publishSession(session);
       link?.close();

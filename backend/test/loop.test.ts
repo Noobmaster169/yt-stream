@@ -78,3 +78,23 @@ test("a run that throws does not stop the queue", async () => {
   await loop.flush();
   expect(seen).toEqual([30, 60]);
 });
+
+test("cancelQueued drops the queued runs, lets the one in flight finish, and flush's final pass still runs", async () => {
+  const seen: number[] = [];
+  let release: () => void = () => {};
+  const loop = createLoop(
+    (upTo) => {
+      seen.push(upTo);
+      return upTo === 30 ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
+    },
+    { intervalS: 30, finalRun: true },
+  );
+  loop.advance(150);
+  await settle();
+  expect(seen).toEqual([30]);
+  loop.cancelQueued();
+  const flushed = loop.flush();
+  release();
+  await flushed;
+  expect(seen).toEqual([30, Number.POSITIVE_INFINITY]);
+});
