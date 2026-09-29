@@ -71,7 +71,7 @@ test("claim and call events parse and the snapshot carries both lists", () => {
 });
 
 test("NameConfig fills every default from an empty session config and rejects bad values", () => {
-  expect(NameConfig.parse({})).toEqual({ name: true, name_interval_s: 60, name_window_s: 180, name_floor: 0.7, name_model: "haiku", name_prompt: "v1" });
+  expect(NameConfig.parse({})).toEqual({ name: true, name_interval_s: 60, name_window_s: 180, name_floor: 0.7, name_model: "sonnet", name_prompt: "v1" });
   expect(NameConfig.safeParse({ name_floor: 1.5 }).success).toBe(false);
   expect(NameConfig.safeParse({ name_interval_s: 1 }).success).toBe(false);
   expect(NameConfig.safeParse({ name_prompt: "latest" }).success).toBe(false);

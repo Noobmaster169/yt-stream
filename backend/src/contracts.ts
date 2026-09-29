@@ -225,7 +225,8 @@ export const NameConfig = z.object({
   name_interval_s: z.number().min(5).default(60), // each tick is a model call when anyone is unnamed; faster than this buys nothing
   name_window_s: z.number().positive().default(180),
   name_floor: z.number().min(0).max(1).default(0.7),
-  name_model: z.string().min(1).default("haiku"),
+  // Measured on the claude -p rail: haiku thought for 40 to 105 s a call and named on weaker evidence; sonnet took 5 to 10 s.
+  name_model: z.string().min(1).default("sonnet"),
   name_prompt: z.string().regex(/^v\d+$/).default("v1"),
 });
 export type NameConfig = z.infer<typeof NameConfig>;

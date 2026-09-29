@@ -37,8 +37,8 @@ test("an accepted proposal names the speaker with its quote and call, and the ca
     ]));
     const result = await runNaming({ db: tx, llm: llm.client, sessionId: s.id, prompt, floor: 0.7 }, window, roster);
 
-    expect(result.call).toMatchObject({ step: "name", prompt_version: "v1", model: "fake/haiku", window_t0: 60, window_t1: 68, error: null, claim_count: 0 });
-    expect(llm.requests[0]).toMatchObject({ model: "haiku", outputSchema: { type: "object" } });
+    expect(result.call).toMatchObject({ step: "name", prompt_version: "v1", model: "fake/sonnet", window_t0: 60, window_t1: 68, error: null, claim_count: 0 });
+    expect(llm.requests[0]).toMatchObject({ model: "sonnet", outputSchema: { type: "object" } });
     expect(llm.requests[0]?.user).toBe("## speakers\nS1: (unnamed)\nS2: (unnamed)\n\n## transcript\n[01:00 S1] Joining us now is Cathie Wood of Ark Invest.\n[01:04 S2] Thanks for having me, Tom.");
     expect(result.proposals.map((p) => [p.speaker_id, p.status])).toEqual([["S2", "accepted"], ["S1", "accepted"]]);
     expect(result.named.map((n) => [n.speaker_id, n.name, n.name_call_id])).toEqual([["S2", "Cathie Wood", result.call.id], ["S1", "Tom", result.call.id]]);

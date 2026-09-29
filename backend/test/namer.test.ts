@@ -38,7 +38,7 @@ test("a tick names who the window names, publishing the call and the renamed spe
     await createNamer({ db: tx, hub, sessionId: s.id, llm: llm.client, config, timers }).tick();
     expect(seen.map((e) => e.type)).toEqual(["call", "speaker"]);
     expect(seen[1]?.type === "speaker" && seen[1].data).toMatchObject({ speaker_id: "S2", name: "Cathie Wood" });
-    expect(llm.requests[0]?.model).toBe("haiku");
+    expect(llm.requests[0]?.model).toBe("sonnet");
   });
 });
 
