@@ -59,7 +59,8 @@ function ReplayPanel({ session }: { session: Session }) {
   return (
     <details className="ml-auto">
       <summary className="cursor-pointer rounded border border-line px-3 py-0.5 text-ink-dim hover:text-accent">Replay</summary>
-      <form action={action} className="absolute right-4 top-full z-10 mt-px flex w-[min(32rem,calc(100vw-2rem))] flex-col gap-2 border border-line bg-panel p-3">
+      {/* Above the sticky panel headers (z-10), below the audit drawer's overlay (z-20) and sheet (z-30). */}
+      <form action={action} className="absolute right-4 top-full z-[15] mt-px flex w-[min(32rem,calc(100vw-2rem))] flex-col gap-2 border border-line bg-panel p-3">
         <input type="hidden" name="id" value={session.id} />
         <input type="hidden" name="original" value={prefilled} />
         <fieldset className="flex items-center gap-3">
