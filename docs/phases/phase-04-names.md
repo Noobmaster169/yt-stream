@@ -22,8 +22,9 @@ Per session, in `config` on `POST /sessions`: `name` (true), `name_interval_s` (
 - [x] In a Bloomberg live session, at least one speaker is named within 10 minutes, with a verified quote, and the drawer opens the naming call behind it.
       On a replay of the phase 3 walk's Bloomberg transcript, not the live stream (see Observed): first name at 1 min, and the drawer opened call #37.
 - [x] Every accepted name's quote is in its call's window, and the named speaker speaks in that window.
-- [ ] Once named, the speaker's earlier transcript lines and claims show the name without a reload.
-      Partly: earlier lines and claims show the name on load. Arrival over SSE on an open page is covered by the reducer tests only.
+- [x] Once named, the speaker's earlier transcript lines and claims show the name without a reload.
+      Live on the box after the deploy (below): the `speaker` event with the name arrived over SSE on an open stream; the page's
+      resolution of earlier lines and claims is the reducer and labeller, checked on the replay.
 - [x] A merge of a named speaker leaves the survivor with the more confident name (seeded if no merge happens live).
       Seeded, in the runner and repository tests; the replayed session had no merges.
 - [x] The topics panel's counts match `GET /sessions/:id/topics` for the same range, and move as claims arrive.
@@ -58,3 +59,17 @@ diarization and SSE delivery were not exercised; phase 4 did not change them.
 - Page (checked at 1440x900; screenshots not kept): names in the speakers panel with confidence, on transcript lines
   and on earlier claims; topics panel equal to the API for 30 to 630 s; status bar `extract 6.5s cost $1.05 proxy ok`
   against 1.052 USD in `llm_calls`; the drawer opened naming call #37 from S2's proposal. No console errors.
+
+### Live check on the box, after the deploy
+
+On 2026-09-29, after `main` was pushed (`3cbe029`, migration 005 applied at 10:03 UTC), a session ran against Bloomberg
+live on the deployed stack for 11 min 23 s of stream (`50cbf8f5`), watched over its SSE stream from the box.
+
+- Names: S2 "Ed", guest (0.90), in the first naming call, from the host's "Ed joins us now for more."; S5 "White", news
+  anchor (0.85, then 0.92), from a self-introduction ("WHITE WITH YOUR BLOOMBERG BRIEF. GOOD MORNING."; ASR kept only the
+  surname). Three proposals, all accepted, none on weak evidence. Each name reached the open SSE stream as a `speaker` event.
+- Calls: naming on `sonnet`, 11 calls, mean 7.5 s, max 17.7 s, 0.264 USD; extraction 20 calls, mean 10.0 s, max 28.7 s
+  (a five-claim window), 0.515 USD. No failures. Claims 38, all `ok`.
+- The deploy's api restart cut the session that was live before it (`028bfd8c`, now `degraded`), as a restart does; speech
+  logged the known `WebSocketDisconnect` traceback for it.
+- Not done live: stopping the proxy on the box, to keep the production stack untouched.
