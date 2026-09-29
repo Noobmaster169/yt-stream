@@ -11,6 +11,7 @@ import { claimsRouter } from "./routes/claims.routes";
 import { eventsRouter } from "./routes/events.routes";
 import { sessionsRouter } from "./routes/sessions.routes";
 import { speakersRouter } from "./routes/speakers.routes";
+import { topicsRouter } from "./routes/topics.routes";
 
 const log = childLogger({ module: "api" });
 
@@ -39,6 +40,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.use("/sessions", eventsRouter(deps));
   app.use("/sessions", speakersRouter(deps));
   app.use("/sessions", claimsRouter(deps));
+  app.use("/sessions", topicsRouter(deps));
   app.use("/calls", callsRouter(deps));
 
   app.use(

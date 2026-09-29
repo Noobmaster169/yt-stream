@@ -1,7 +1,7 @@
 import { Router } from "express";
 
 import { listVersions } from "../agents/prompts/registry";
-import { CreateSessionBody, ExtractConfig } from "../contracts";
+import { CreateSessionBody, ExtractConfig, NameConfig } from "../contracts";
 import type { Queryable } from "../db";
 import type { SessionRunner } from "../ingest/session-runner";
 import { videoIdFromUrl } from "../lib/youtube-id";
@@ -39,6 +39,16 @@ export function sessionsRouter({ db, hub, runner }: SessionsDeps): Router {
       }
       if (!listVersions("extract").includes(extract.data.extract_prompt)) {
         res.status(400).json({ error: `no extract prompt ${extract.data.extract_prompt}` });
+        return;
+      }
+      const naming = NameConfig.safeParse(config);
+      if (!naming.success) {
+        const issue = naming.error.issues[0];
+        res.status(400).json({ error: `config.${issue?.path.join(".")}: ${issue?.message}` });
+        return;
+      }
+      if (!listVersions("name").includes(naming.data.name_prompt)) {
+        res.status(400).json({ error: `no name prompt ${naming.data.name_prompt}` });
         return;
       }
       const created = await sessions.create(db, { sourceUrl: body.data.url ?? null, sourceFile: body.data.file ?? null, config });
