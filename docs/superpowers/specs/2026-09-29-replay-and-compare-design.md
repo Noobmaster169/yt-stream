@@ -19,9 +19,9 @@ replay's config after it starts.
 `StartMessage` gains `replay_of: str | None`, validated with the same pattern as `session_id`. Exactly one of `url`,
 `file`, `replay_of` is set.
 
-- `build_source` turns `replay_of` into `FileSource(data_root / replay_of / "audio.raw", speed=start.speed, raw=True)`.
+- `build_source` turns `replay_of` into `FileSource(data_root / replay_of / "audio.raw", speed=start.speed, spawn=ffmpeg_raw_pcm)`.
   A missing file refuses the session with `session.ended` `error` `no recording for <id>`.
-- `FileSource(raw=True)` spawns ffmpeg with `-f s16le -ar 16000 -ac 1` before `-i`: the recording is headerless PCM
+- `ffmpeg_raw_pcm` spawns ffmpeg with `-f s16le -ar 16000 -ac 1` before `-i`: the recording is headerless PCM
   and ffmpeg cannot guess it. Every other file keeps probing as today.
 - The replay records its own `audio.raw` like any session, so a replay can be replayed.
 
