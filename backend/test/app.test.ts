@@ -262,9 +262,9 @@ test("GET /claims gathers repeated keys, filters across sessions, and refuses ba
   expect(res.body.shows).toEqual([expect.objectContaining({ session_id: row.id, video_id: "QB5BNdBFujE", count: 2 })]);
   const one = await request(app).get(`/claims?session=${row.id}&topic=gold`).set(auth);
   expect(one.body.items.map((c: { claim: string }) => c.claim)).toEqual(["gold flat"]);
-  for (const bad of ["polarity=up", "session=nope", "limit=0", "limit=501", "offset=-1", "all=yes", "as_of=abc"]) {
+  for (const bad of ["polarity=up", "session=nope", "limit=0", "limit=501", "offset=-1", "all=yes", "as_of=abc", "q=a&q=b", "limit=1&limit=2"]) {
     const refused = await request(app).get(`/claims?${bad}`).set(auth);
     expect(refused.status, bad).toBe(400);
-    expect(refused.body.error, bad).toMatch(/^[a-z_]+/);
+    expect(refused.body.error, bad).toMatch(new RegExp(`^${bad.split("=")[0]}: `));
   }
 });
