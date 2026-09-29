@@ -94,9 +94,17 @@ export interface Judged {
   reason: string | null;
 }
 
+// Whole words of 2+ characters, so an initial or "Al" inside "also" cannot stand in for a name.
+const words = (text: string): string[] => (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 2);
+
+function mentionsName(quote: string, name: string): boolean {
+  const said = new Set(words(quote));
+  return words(name).some((w) => said.has(w));
+}
+
 /**
  * The evidence check for names. The quote may sit on anyone's line, since a host introduces a guest, but it must be in the
- * window word for word, the named speaker must speak there, the model must be sure enough, and a name already held must be weaker.
+ * window word for word, the named speaker must speak there, the model must be sure enough, the quote must say the name, and a name already held must be weaker.
  */
 export function judgeProposals(proposals: Proposal[], window: NameWindow, speakers: Speaker[], floor: number): Judged[] {
   const held = new Map(speakers.map((s) => [s.speaker_id, s.name === null ? null : (s.name_confidence ?? 0)]));
@@ -107,6 +115,7 @@ export function judgeProposals(proposals: Proposal[], window: NameWindow, speake
     if (!window.present.includes(p.speaker_id)) return reject(`${p.speaker_id} does not speak in the window`);
     if (!quoteVerified) return reject("quote not in the window");
     if (p.confidence < floor) return reject(`confidence ${p.confidence.toFixed(2)} is below the floor ${floor.toFixed(2)}`);
+    if (!mentionsName(p.quote, p.name)) return reject("quote does not contain the name");
     const current = held.get(p.speaker_id) ?? null;
     if (current !== null && current >= p.confidence) return reject(`${p.speaker_id} already has a name at ${current.toFixed(2)}`);
     held.set(p.speaker_id, p.confidence);

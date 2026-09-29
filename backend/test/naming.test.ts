@@ -49,7 +49,7 @@ test("judgeProposals accepts a verified, confident proposal for a present speake
 test("judgeProposals rejects below the floor, a speaker not in the window, an unfound quote, and a weaker rename, each with its reason", () => {
   const roster = [speaker("S1", { name: "Tom Keene", name_confidence: 0.9 }), speaker("S2"), speaker("S5")];
   const window = selectNameWindow([line(60, "S1", "Joining us now is Cathie Wood."), line(64, "S2", "Thanks Tom.")], roster, cfg)!;
-  const base = { name: "X", role: null, quote: "Thanks Tom." };
+  const base = { name: "Tom", role: null, quote: "Thanks Tom." };
   const judged = judgeProposals(
     [
       { ...base, speaker_id: "S2", confidence: 0.5 },
@@ -85,4 +85,16 @@ test("judgeProposals lets a stronger rename through, and the second of two propo
     ["Tom Keene", "accepted", null],
     ["Tom K", "rejected", "S1 already has a name at 0.95"],
   ]);
+});
+
+test("judgeProposals rejects a quote that never mentions the name, matching whole words of 2+ characters, case-insensitive", () => {
+  const roster = [speaker("S1"), speaker("S2")];
+  const window = selectNameWindow([line(0, "S1", "Thanks TOM."), line(4, "S2", "I also agree, K.")], roster, cfg)!;
+  const judge = (name: string, quote: string) =>
+    judgeProposals([{ speaker_id: "S2", name, role: null, confidence: 0.9, quote }], window, roster, 0.7).map((j) => [j.status, j.reason])[0];
+  expect(judge("Jane Smith", "Thanks TOM.")).toEqual(["rejected", "quote does not contain the name"]);
+  expect(judge("Tom Keene", "Thanks TOM.")).toEqual(["accepted", null]);
+  expect(judge("tom", "Thanks TOM.")).toEqual(["accepted", null]);
+  expect(judge("K", "I also agree, K.")).toEqual(["rejected", "quote does not contain the name"]);
+  expect(judge("Al", "I also agree, K.")).toEqual(["rejected", "quote does not contain the name"]);
 });
