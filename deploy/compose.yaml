@@ -65,5 +65,23 @@ services:
       retries: 6
       start_period: 45s
 
+  # The dashboard, built from the clone, beside the public one on Vercel. Loopback only: it is
+  # opened over an SSH tunnel (deploy/README.md), and ngrok does not publish it. It reads the api
+  # over the private network. Without ACCESS_PASSWORD in .env it still starts, and its password
+  # gate refuses everyone, so a missing value never takes the rest of the stack down with it.
+  web:
+    build: ../projects/yt-stream/frontend
+    image: yt-stream-web:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3092:3000"
+    environment:
+      BACKEND_URL: http://api:8092
+      API_SHARED_SECRET: ${API_SHARED_SECRET:?set API_SHARED_SECRET in .env}
+      ACCESS_PASSWORD: ${ACCESS_PASSWORD:-}
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   pgdata:
