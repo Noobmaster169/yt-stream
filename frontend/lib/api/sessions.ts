@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { ClaimSearch } from "./claim-schemas";
 import { CallDetail, Session, Snapshot, SpeakerDetail, Topics } from "./schemas";
 import { BackendError, get, parseAs, refusalMessage, request } from "./transport";
 
@@ -50,4 +51,9 @@ export function streamEvents(id: string, after: number | null, signal: AbortSign
 
 export function getTopics(id: string, from: number, to: number): Promise<Topics> {
   return get(Topics, `/sessions/${encodeURIComponent(id)}/topics?from=${from}&to=${to}&limit=10`);
+}
+
+/** GET /claims with a query string built by lib/claim-filters.ts. */
+export function searchClaims(query: string): Promise<ClaimSearch> {
+  return get(ClaimSearch, query ? `/claims?${query}` : "/claims");
 }

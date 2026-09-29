@@ -242,3 +242,29 @@ test("POST /sessions rejects a naming config it cannot honour", async () => {
   expect(badPrompt.status).toBe(400);
   expect(badPrompt.body.error).toMatch(/name prompt v99/);
 });
+
+test("GET /claims gathers repeated keys, filters across sessions, and refuses bad values", async () => {
+  const row = await sessions.create(getPool(), { sourceUrl: URL, sourceFile: null, config: {} });
+  const call = await calls.insert(getPool(), row.id, {
+    step: "extract", promptVersion: "v2", model: "sonnet", windowT0: 0, windowT1: 30, attempt: 1, input: "x", output: "{}", parsed: {},
+    inputTokens: 1, outputTokens: 1, costUsd: 0.001, latencyMs: 5, error: null,
+  });
+  await claims.insertMany(getPool(), row.id, call.id, [
+    { speakerId: null, t0: 1, t1: 2, claim: "rates fall", topics: ["rates"], polarity: "bearish", quote: "q", quoteVerified: true, status: "ok" },
+    { speakerId: null, t0: 3, t1: 4, claim: "oil rises", topics: ["oil"], polarity: "bullish", quote: "q", quoteVerified: true, status: "ok" },
+    { speakerId: null, t0: 5, t1: 6, claim: "gold flat", topics: ["gold"], polarity: "neutral", quote: "q", quoteVerified: true, status: "ok" },
+  ]);
+  expect((await request(app).get("/claims")).status).toBe(401);
+  const res = await request(app).get(`/claims?session=${row.id}&topic=rates&topic=oil`).set(auth);
+  expect(res.status).toBe(200);
+  expect(res.body.total).toBe(2);
+  expect(res.body.items.map((c: { claim: string }) => c.claim)).toEqual(["rates fall", "oil rises"]);
+  expect(res.body.shows).toEqual([expect.objectContaining({ session_id: row.id, video_id: "QB5BNdBFujE", count: 2 })]);
+  const one = await request(app).get(`/claims?session=${row.id}&topic=gold`).set(auth);
+  expect(one.body.items.map((c: { claim: string }) => c.claim)).toEqual(["gold flat"]);
+  for (const bad of ["polarity=up", "session=nope", "limit=0", "limit=501", "offset=-1", "all=yes", "as_of=abc", "q=a&q=b", "limit=1&limit=2"]) {
+    const refused = await request(app).get(`/claims?${bad}`).set(auth);
+    expect(refused.status, bad).toBe(400);
+    expect(refused.body.error, bad).toMatch(new RegExp(`^${bad.split("=")[0]}: `));
+  }
+});

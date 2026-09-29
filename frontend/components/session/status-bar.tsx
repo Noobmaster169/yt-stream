@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { stopSessionAction } from "@/app/actions/sessions";
 import { formatT, shortModel, wallTime } from "@/lib/format";
 import type { SessionState } from "@/lib/session-state";
@@ -32,6 +34,9 @@ export function StatusBar({ state }: { state: SessionState }) {
       <span className={connection === "open" ? "text-live" : "text-warn"}>sse {connection}</span>
       <span className="text-ink-faint">{session.models.asr ?? ""}</span>
       {diarModel && <span className="text-ink-faint">{diarModel}</span>}
+      <Link href={`/claims?session=${session.id}`} className={`text-ink-dim hover:text-accent ${session.status === "stopped" ? "ml-auto" : ""}`}>
+        claims
+      </Link>
       {session.status !== "stopped" && (
         <form action={stopSessionAction} className="ml-auto">
           <input type="hidden" name="id" value={session.id} />

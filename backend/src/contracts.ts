@@ -237,6 +237,58 @@ export type TopicCount = z.infer<typeof TopicCount>;
 export const Topics = z.object({ from: z.number(), to: z.number(), topics: z.array(TopicCount) });
 export type Topics = z.infer<typeof Topics>;
 
+// GET /claims: every claim across sessions, filtered, with facets counted over the same filtered set.
+export const Lean = z.object({ bullish: z.number(), bearish: z.number(), neutral: z.number(), none: z.number() });
+export type Lean = z.infer<typeof Lean>;
+
+// A claim with its speaker resolved through merges: id is the survivor, name and role are the survivor's.
+export const ClaimHit = Claim.extend({ speaker: z.object({ id: z.string().nullable(), name: z.string().nullable(), role: z.string().nullable() }) });
+export type ClaimHit = z.infer<typeof ClaimHit>;
+
+export const ShowFacet = z.object({
+  session_id: z.string(),
+  video_id: z.string().nullable(),
+  source_file: z.string().nullable(),
+  created_at: z.string(),
+  started_at: z.string().nullable(),
+  count: z.number(),
+});
+export type ShowFacet = z.infer<typeof ShowFacet>;
+
+export const TopicFacet = z.object({ value: z.string(), count: z.number(), lean: Lean, voices: z.array(z.string()) });
+export type TopicFacet = z.infer<typeof TopicFacet>;
+
+export const SpeakerFacet = z.object({ name: z.string().nullable(), count: z.number(), lean: Lean, topics: z.array(z.string()) });
+export type SpeakerFacet = z.infer<typeof SpeakerFacet>;
+
+export const ClaimSearch = z.object({
+  total: z.number(),
+  as_of: z.number().nullable(),
+  offset: z.number(),
+  next_offset: z.number().nullable(),
+  items: z.array(ClaimHit),
+  lean: Lean,
+  shows: z.array(ShowFacet),
+  topics: z.array(TopicFacet),
+  speakers: z.array(SpeakerFacet),
+  session_speakers: z.record(z.string(), z.array(Speaker)),
+});
+export type ClaimSearch = z.infer<typeof ClaimSearch>;
+
+// The query string of GET /claims, after repeated keys are gathered into arrays by the route.
+export const ClaimSearchQuery = z.object({
+  q: z.string().trim().max(200).optional().transform((v) => v || undefined),
+  topic: z.array(z.string().trim().min(1)).default([]),
+  speaker: z.array(z.string().min(1)).default([]),
+  polarity: z.array(Polarity).default([]),
+  session: z.array(z.uuid()).default([]),
+  all: z.enum(["0", "1"]).default("0").transform((v) => v === "1"),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+  as_of: z.coerce.number().int().positive().optional(),
+});
+export type ClaimSearchQuery = z.output<typeof ClaimSearchQuery>;
+
 export const CreateSessionBody = z
   .object({
     url: z.url().optional(),
