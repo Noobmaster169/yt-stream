@@ -61,3 +61,16 @@ test("totalCost sums a session's calls and counts a failed call as nothing", asy
     expect(await calls.totalCost(tx, s.id)).toBeCloseTo(0.75);
   });
 });
+
+test("totalCost up to a call id leaves out calls after it, so the snapshot and the live events count each call once", async () => {
+  await inRollback(async (tx) => {
+    const s = await newSession(tx);
+    const first = await calls.insert(tx, s.id, newCall(0.25));
+    const second = await calls.insert(tx, s.id, newCall(0.5));
+    await calls.insert(tx, s.id, newCall(1));
+    expect(await calls.totalCost(tx, s.id, first.id)).toBeCloseTo(0.25);
+    expect(await calls.totalCost(tx, s.id, second.id)).toBeCloseTo(0.75);
+    expect(await calls.totalCost(tx, s.id, 0)).toBe(0);
+    expect(await calls.totalCost(tx, s.id)).toBeCloseTo(1.75);
+  });
+});
