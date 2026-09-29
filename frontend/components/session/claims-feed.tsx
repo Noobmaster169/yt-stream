@@ -14,11 +14,11 @@ export const STATUS_ROW: Record<Claim["status"], string> = { ok: "", unverified:
 
 const FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
-/** Time, speaker, polarity, status and text on one line; shared with the audit drawer so both read alike. */
-export function ClaimLine({ claim, speaker }: { claim: Claim; speaker: string | null }) {
+/** Time, speaker, polarity and status: the marks the feed and the audit drawer both lead a claim with. */
+function ClaimMarks({ claim, speaker }: { claim: Claim; speaker: string | null }) {
   const { glyph, label, tone } = polarityGlyph(claim.polarity);
   return (
-    <span className="flex min-w-0 items-baseline gap-2">
+    <>
       <span className="w-14 shrink-0 text-ink-faint tabular-nums">{claimTime(claim)}</span>
       <span className="w-8 shrink-0" style={{ color: speakerColor(speaker) }}>
         {speaker ?? "--"}
@@ -28,7 +28,30 @@ export function ClaimLine({ claim, speaker }: { claim: Claim; speaker: string | 
       </span>
       {claim.status === "unverified" && <span className="shrink-0 text-warn">unverified</span>}
       {claim.status === "duplicate" && <span className="shrink-0 text-ink-faint">dup</span>}
+    </>
+  );
+}
+
+/** The marks and the text on one line, for the audit drawer's wide list. */
+export function ClaimLine({ claim, speaker }: { claim: Claim; speaker: string | null }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-2">
+      <ClaimMarks claim={claim} speaker={speaker} />
       <span className="min-w-0 text-ink">{claim.claim}</span>
+    </span>
+  );
+}
+
+/** The marks and the topics as the feed row's header; topics wrap rather than push anything off the edge. */
+function ClaimMeta({ claim, speaker }: { claim: Claim; speaker: string | null }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+      <ClaimMarks claim={claim} speaker={speaker} />
+      {claim.topics.map((topic) => (
+        <span key={topic} className="rounded border border-line px-1 text-xs text-ink-dim">
+          {topic}
+        </span>
+      ))}
     </span>
   );
 }
@@ -64,18 +87,12 @@ export function ClaimsFeed({ state, onOpen }: { state: SessionState; onOpen: (ta
               <button
                 type="button"
                 onClick={() => onOpen({ callId: claim.call_id, claimId: claim.id })}
-                className={`flex min-h-10 w-full flex-col justify-center gap-0.5 px-3 py-1 text-left hover:bg-panel-raised ${FOCUS}`}
+                className={`flex w-full flex-col gap-1 px-3 py-2 text-left hover:bg-panel-raised ${FOCUS}`}
               >
-                <ClaimLine claim={claim} speaker={resolve(claim.speaker_id)} />
-                {/* Indented past time, speaker and glyph so the topics and quote sit under the claim text. */}
-                <span className="flex min-w-0 items-baseline gap-1 pl-[7.5rem] text-xs">
-                  {claim.topics.map((topic) => (
-                    <span key={topic} className="shrink-0 rounded border border-line px-1 text-ink-dim">
-                      {topic}
-                    </span>
-                  ))}
-                  <span className="min-w-0 truncate text-ink-faint">&quot;{claim.quote}&quot;</span>
-                </span>
+                <ClaimMeta claim={claim} speaker={resolve(claim.speaker_id)} />
+                {/* Claim and quote take the full column width and wrap; nothing in the feed is cut off. */}
+                <span className="text-ink">{claim.claim}</span>
+                <span className="border-l-2 border-line pl-2 text-xs leading-5 text-ink-dim">&quot;{claim.quote}&quot;</span>
               </button>
             </li>
           ))}
