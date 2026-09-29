@@ -32,6 +32,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
             <li key={s.id} className="flex items-center justify-between py-2">
               <Link href={`/session/${s.id}`} className="text-ink hover:text-accent">
                 {s.video_id ?? s.source_file ?? s.id}
+                {s.replay_of && <span className="ml-2 rounded border border-line px-1 text-xs text-ink-dim">replay</span>}
               </Link>
               <span className="text-ink-dim">
                 {s.status} · {new Date(s.created_at).toLocaleString()}

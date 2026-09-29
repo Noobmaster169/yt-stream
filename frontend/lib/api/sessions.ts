@@ -43,6 +43,12 @@ export async function stopSession(id: string): Promise<Session> {
   return parseAs(Session, response, "POST /sessions/:id/stop");
 }
 
+export async function replaySession(id: string, body: { config?: Record<string, unknown>; speed?: number }): Promise<Session> {
+  const response = await request(`/sessions/${encodeURIComponent(id)}/replay`, { method: "POST", body: JSON.stringify(body), timeoutMs: 30_000 });
+  if (!response.ok) throw new BackendError(await refusalMessage(response), response.status);
+  return parseAs(Session, response, "POST /sessions/:id/replay");
+}
+
 /** The SSE stream, unread: the route handler hands the body to the browser. */
 export function streamEvents(id: string, after: number | null, signal: AbortSignal): Promise<Response> {
   const query = after === null ? "" : `?after=${after}`;
