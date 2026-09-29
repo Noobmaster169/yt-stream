@@ -72,7 +72,9 @@ export function applyEvent(state: SessionState, event: LiveEvent, at = 0): Sessi
     case "snapshot":
       return { ...initialState(event.data), seq: Math.max(seq, event.data.seq), connection: state.connection };
     case "segment": {
-      const arrivals = event.data.id in state.arrivals ? state.arrivals : { ...state.arrivals, [event.data.id]: at };
+      // A segment the snapshot already delivered is not new to the reader; an arrival would let the delay hide it again.
+      const known = event.data.id in state.arrivals || state.segments.some((s) => s.id === event.data.id);
+      const arrivals = known ? state.arrivals : { ...state.arrivals, [event.data.id]: at };
       return { ...state, seq, segments: upsert(state.segments, event.data), arrivals };
     }
     case "segment.updated":

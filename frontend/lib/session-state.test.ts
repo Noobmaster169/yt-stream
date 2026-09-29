@@ -185,3 +185,9 @@ test("a live segment records when it arrived; a snapshot's segments have no arri
   state = applyEvent(state, { seq: 4, type: "segment", data: seg(3, 9, "again") }, 99_999);
   expect(state.arrivals).toEqual({ 3: 12_345 });
 });
+
+test("a live segment the snapshot already delivered records no arrival, so the delay does not hide it again", () => {
+  const known = snapshot.segments[0]!;
+  const state = applyEvent(initialState(snapshot), { seq: 3, type: "segment", data: { ...known, text: "again" } }, 12_345);
+  expect(state.arrivals).toEqual({});
+});
