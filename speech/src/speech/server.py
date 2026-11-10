@@ -14,12 +14,12 @@ from speech.diarizer import DEFAULT_DIAR_MODEL, Diarizer, PyannoteDiarizer
 from speech.events import SessionEnded, StartMessage
 from speech.recorder import Recorder
 from speech.session import run_session
-from speech.source import FileSource, HlsSource, Source, SourceError, ffmpeg_raw_pcm
+from speech.source import FileSource, Source, SourceError, YoutubeSource, ffmpeg_raw_pcm
 
 
 def build_source(start: StartMessage, data_root: Path) -> Source:
     if start.url is not None:
-        return HlsSource(start.url)
+        return YoutubeSource(start.url)
     if start.replay_of is not None:
         recording = data_root / start.replay_of / "audio.raw"
         if not recording.is_file():

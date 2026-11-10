@@ -1,7 +1,8 @@
-"""Where audio comes from: a live HLS manifest resolved by yt-dlp, or a file. Both yield s16le frames."""
+"""Where audio comes from: a YouTube URL (a recording or a live stream), or a file. Both yield s16le frames."""
 
 import subprocess
 import time
+from dataclasses import dataclass
 from typing import BinaryIO, Callable, Iterator, Protocol
 
 from speech.clock import FRAME_SAMPLES, SAMPLE_RATE
@@ -32,31 +33,84 @@ def read_frames(stream: BinaryIO) -> Iterator[bytes]:
             buffer = b""
 
 
-def resolve_hls(url: str) -> str:
-    # --remote-components: yt-dlp's JS-challenge solver; without it YouTube hides some formats.
+# --remote-components: yt-dlp's JS-challenge solver; without it YouTube hides some formats.
+YTDLP = ["yt-dlp", "--no-playlist", "--no-warnings", "--remote-components", "ejs:github", "-f", "bestaudio/best"]
+PCM_OUT = ["-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-acodec", "pcm_s16le", "-f", "s16le", "-"]
+FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
+
+
+@dataclass(frozen=True)
+class Probe:
+    """What YouTube says the URL is right now."""
+
+    live: bool
+    # Seconds, for a recording; None for a live stream, whose length is not known yet.
+    duration_s: float | None
+    # The audio the resolver picked: a media file for a recording, the manifest at its live edge for a live stream.
+    media_url: str
+
+
+def probe_youtube(url: str) -> Probe:
     try:
         result = subprocess.run(
-            ["yt-dlp", "-g", "-f", "bestaudio/best", "--no-playlist", "--no-warnings", "--remote-components", "ejs:github", url],
+            [*YTDLP, "--print", "%(live_status)s\t%(duration)s\t%(url)s", url],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=90,
         )
     except subprocess.TimeoutExpired as exc:
         raise SourceError("yt-dlp timed out resolving the stream") from exc
     if result.returncode != 0:
         raise SourceError(f"yt-dlp failed: {result.stderr.strip()[-500:]}")
     lines = [line for line in result.stdout.splitlines() if line.strip()]
-    if not lines:
+    parts = lines[0].split("\t") if lines else []
+    if len(parts) != 3 or not parts[2].startswith("http"):
         raise SourceError("yt-dlp resolved no stream URL")
-    return lines[0]
+    status, duration, media_url = parts
+    try:
+        duration_s = float(duration)
+    except ValueError:
+        duration_s = None
+    return Probe(live=status == "is_live", duration_s=duration_s, media_url=media_url)
 
 
 def ffmpeg_pcm(input_url: str) -> subprocess.Popen:
-    cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-i", input_url, "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-acodec", "pcm_s16le", "-f", "s16le", "-",
-    ]
+    cmd = [*FFMPEG, "-i", input_url, *PCM_OUT]
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+class Pipeline:
+    """yt-dlp feeding ffmpeg, behind the three things a source needs from a process."""
+
+    def __init__(self, first: subprocess.Popen, last: subprocess.Popen) -> None:
+        self._first = first
+        self._last = last
+        self.stdout = last.stdout
+
+    def wait(self, timeout: float | None = None) -> int:
+        # The decoder exits cleanly whenever its input ends, so a download that died shows only in the downloader's code.
+        return self._last.wait(timeout=timeout) or self._first.wait(timeout=timeout)
+
+    def kill(self) -> None:
+        self._first.kill()
+        self._last.kill()
+
+
+def ytdlp_pipe(url: str, live: bool) -> Pipeline:
+    """
+    The whole of a YouTube video, from its first second, as yt-dlp downloads it and ffmpeg decodes it.
+
+    yt-dlp fetches in ranges, which YouTube serves at full speed: a 22 minute recording arrives in seconds, where
+    ffmpeg reading the media URL itself is throttled to about playback speed. For a live stream, --live-from-start
+    downloads everything broadcast so far as fast as it can and then keeps up with the stream, which is how a stage
+    that has been live for two hours is transcribed from the start and then followed in real time.
+    """
+    from_start = ["--live-from-start"] if live else []
+    downloader = subprocess.Popen([*YTDLP, *from_start, "-o", "-", url], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    decoder = subprocess.Popen([*FFMPEG, "-i", "pipe:0", *PCM_OUT], stdin=downloader.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    # The decoder holds the pipe now; closing our copy lets the downloader see a broken pipe if the decoder dies.
+    downloader.stdout.close()
+    return Pipeline(downloader, decoder)
 
 
 def ffmpeg_raw_pcm(path: str) -> subprocess.Popen:
@@ -76,20 +130,42 @@ def _end(proc) -> None:
         proc.wait(timeout=5)
 
 
-class HlsSource:
-    """Reconnects on ffmpeg exit or manifest expiry; the caller's clock continues by sample count."""
+def _exit_code(proc) -> int:
+    """How a process that reached the end of its output finished. One that will not exit is killed and counts as failed."""
+    try:
+        return proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        _end(proc)
+        return -1
+
+
+# A recording is over when it has delivered its length, give or take the container's rounding.
+END_SLACK_S = 5.0
+
+
+class YoutubeSource:
+    """
+    A YouTube URL, read from its first second to its latest, whatever it is.
+
+    A recording is read once, as fast as the consumer takes it, and the source ends when the recording does. A live
+    stream is read from the start of the broadcast at full speed until it has caught up, then in real time, and the
+    source ends when the broadcast does. After a dropped connection the audio already delivered is read past and
+    never delivered twice: the caller's clock is a count of the frames delivered.
+    """
 
     def __init__(
         self,
         url: str,
-        resolve: Callable[[str], str] = resolve_hls,
-        spawn: Callable[[str], subprocess.Popen] = ffmpeg_pcm,
+        probe: Callable[[str], Probe] = probe_youtube,
+        spawn: Callable[[str, bool], Pipeline] = ytdlp_pipe,
+        spawn_edge: Callable[[str], subprocess.Popen] = ffmpeg_pcm,
         sleep: Callable[[float], None] = time.sleep,
         max_failures: int = 5,
     ) -> None:
         self.url = url
-        self._resolve = resolve
+        self._probe = probe
         self._spawn = spawn
+        self._spawn_edge = spawn_edge
         self._sleep = sleep
         self._max_failures = max_failures
         self._stopped = False
@@ -101,10 +177,14 @@ class HlsSource:
         self._stopped = True
 
     def frames(self) -> Iterator[bytes]:
+        delivered = 0
         failures = 0
+        was_live = False
+        # Until a from-the-start read yields nothing (a stream with rewind turned off), a live stream is read from its start.
+        from_start = True
         while not self._stopped:
             try:
-                manifest = self._resolve(self.url)
+                info = self._probe(self.url)
             except SourceError:
                 # A transient yt-dlp failure must not end a live session; it counts like an empty connection.
                 failures += 1
@@ -112,17 +192,37 @@ class HlsSource:
                     raise
                 self._sleep(2.0)
                 continue
-            proc = self._spawn(manifest)
-            got_any = False
+            # The broadcast is over. What YouTube serves now is its recording, and reading that would say it all again.
+            if was_live and not info.live:
+                return
+            was_live = info.live
+            # Every read but one at the live edge begins at the top, so what was already delivered is read past, by count.
+            at_edge = info.live and not from_start
+            skip = 0 if at_edge else delivered
+            proc = self._spawn_edge(info.media_url) if at_edge else self._spawn(self.url, info.live)
+            got = 0
+            finished = False
             try:
                 for frame in read_frames(proc.stdout):
-                    got_any = True
+                    if skip > 0:
+                        skip -= 1
+                        continue
+                    got += 1
+                    delivered += 1
                     yield frame
                     if self._stopped:
                         return
+                finished = True
             finally:
-                _end(proc)
-            failures = 0 if got_any else failures + 1
+                code = _exit_code(proc) if finished else _end(proc)
+            if not info.live:
+                short = info.duration_s is not None and delivered * FRAME_S < info.duration_s - END_SLACK_S
+                # Read to its end, or read again and found nothing new: the recording is over. Anything else was cut off.
+                if code == 0 and (not short or got == 0):
+                    return
+            elif from_start and got == 0 and delivered == 0:
+                from_start = False
+            failures = 0 if got else failures + 1
             if failures >= self._max_failures:
                 raise SourceError(f"no audio from {self.url} after {failures} attempts")
             self._sleep(2.0)
