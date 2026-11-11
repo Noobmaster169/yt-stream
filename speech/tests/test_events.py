@@ -88,3 +88,18 @@ def test_health_defaults_gpu_ms_diar_to_zero():
 def test_a_skipped_local_has_no_speaker():
     match = Match(local="SPEAKER_02", speech_s=0.4, speaker_id=None, scores={})
     assert parse_event(DiarTurns(window=DiarWindow(t0=0, t1=10), turns=[], matches=[match], gpu_ms=1).model_dump_json()).matches[0].speaker_id is None
+
+
+def test_start_message_defaults_behave_as_before():
+    m = StartMessage.model_validate({"session_id": "a", "url": "https://youtu.be/x"})
+    assert (m.start_at, m.stop_at, m.registry_from, m.speaker_floor, m.max_speed, m.record) == (0.0, None, None, 0, None, True)
+
+
+def test_stop_at_must_be_after_start_at():
+    with pytest.raises(ValidationError):
+        StartMessage.model_validate({"session_id": "a", "url": "u", "start_at": 60, "stop_at": 60})
+
+
+def test_registry_from_cannot_name_a_path():
+    with pytest.raises(ValidationError):
+        StartMessage.model_validate({"session_id": "a", "url": "u", "registry_from": "../x"})

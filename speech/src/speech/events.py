@@ -32,13 +32,23 @@ class StartMessage(BaseModel):
     replay_of: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     speed: float = 1.0
     config: SessionConfig = SessionConfig()
+    # Resume: stream seconds on the absolute clock (rounded down to a 0.5 s frame by speech).
+    start_at: float = Field(0.0, ge=0)
+    stop_at: float | None = None
+    # A stored session whose speaker registry seeds this one; a path component, hence the same pattern.
+    registry_from: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    speaker_floor: int = Field(0, ge=0)
+    max_speed: float | None = Field(default=None, gt=0)
+    record: bool = True
 
     @model_validator(mode="after")
-    def exactly_one_source(self) -> "StartMessage":
+    def check(self) -> "StartMessage":
         if sum(x is not None for x in (self.url, self.file, self.replay_of)) != 1:
             raise ValueError("exactly one of url, file or replay_of")
         if self.replay_of == self.session_id:  # it would read the recording it is appending to
             raise ValueError("replay_of cannot be the session's own id")
+        if self.stop_at is not None and self.stop_at <= self.start_at:
+            raise ValueError("stop_at must be after start_at")
         return self
 
 
@@ -56,6 +66,8 @@ class SessionStarted(BaseModel):
     source: dict[str, str]
     models: dict[str, str]
     config: SessionConfig
+    start_at: float = 0.0  # the first sample's stream time
+    broadcast_start: float | None = None  # unix seconds; live streams only
 
 
 class AsrSegment(BaseModel):
@@ -117,6 +129,7 @@ class Health(BaseModel):
     gpu_ms_asr: float
     gpu_ms_diar: float = 0.0
     buffer_s: float
+    behind_s: float | None = None  # how far behind the live edge; None when not live
 
 
 class SessionEnded(BaseModel):
