@@ -66,6 +66,7 @@ def create_app(
     app = FastAPI()
     state: dict = {"transcriber": None, "diarizer": None}
     lock = threading.Lock()
+    running: set[str] = set()
 
     def transcriber() -> Transcriber:
         # One model for the process: loading large-v3 takes seconds and gigabytes.
@@ -85,7 +86,7 @@ def create_app(
 
     @app.get("/healthz")
     def healthz() -> dict:
-        return {"status": "ok", "model_loaded": state["transcriber"] is not None, "diarizer_loaded": state["diarizer"] is not None}
+        return {"status": "ok", "model_loaded": state["transcriber"] is not None, "diarizer_loaded": state["diarizer"] is not None, "sessions": sorted(running)}
 
     @app.websocket("/sessions")
     async def sessions(ws: WebSocket) -> None:
@@ -95,10 +96,18 @@ def create_app(
         except ValidationError as error:
             await refuse(ws, describe(error.errors()[0]))
             return
+        with lock:
+            taken = start.session_id in running
+            running.add(start.session_id)
+        if taken:
+            await refuse(ws, f"session {start.session_id} is already running")
+            return
         try:
             source = build_source(start, data_root)
-            recorder = Recorder(data_root, start.session_id)
+            recorder = Recorder(data_root, start.session_id, start_at=start.start_at) if start.record else None
         except Exception as error:  # an unwritable data root must still answer with an event
+            with lock:
+                running.discard(start.session_id)
             await refuse(ws, str(error))
             return
 
@@ -119,7 +128,10 @@ def create_app(
             except Exception as error:  # a model that fails to load is reported, never silent
                 loop.call_soon_threadsafe(queue.put_nowait, SessionEnded(reason="error", message=str(error)))
             finally:
-                recorder.close()
+                if recorder:
+                    recorder.close()
+                with lock:
+                    running.discard(start.session_id)
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
         threading.Thread(target=work, daemon=True, name=f"session-{start.session_id}").start()

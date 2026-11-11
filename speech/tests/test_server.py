@@ -17,13 +17,13 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg
 def test_healthz_reports_model_state(tmp_path: Path):
     app = create_app(lambda: FakeTranscriber([]), data_root=tmp_path)
     with TestClient(app) as client:
-        assert client.get("/healthz").json() == {"status": "ok", "model_loaded": False, "diarizer_loaded": False}
+        assert client.get("/healthz").json() == {"status": "ok", "model_loaded": False, "diarizer_loaded": False, "sessions": []}
 
 
 def test_healthz_reports_diarizer_state(tmp_path: Path):
     app = create_app(lambda: FakeTranscriber([]), data_root=tmp_path, diarizer_factory=lambda: FakeDiarizer([]))
     with TestClient(app) as client:
-        assert client.get("/healthz").json() == {"status": "ok", "model_loaded": False, "diarizer_loaded": False}
+        assert client.get("/healthz").json() == {"status": "ok", "model_loaded": False, "diarizer_loaded": False, "sessions": []}
 
 
 @needs_ffmpeg
@@ -187,3 +187,100 @@ def test_a_corrupt_registry_file_gives_a_fresh_registry_with_the_floor(tmp_path:
             if e.type == "session.ended":
                 break
     assert ids == ["S5"]
+
+
+@needs_ffmpeg
+def test_a_second_start_with_a_running_id_is_refused(tmp_path: Path):
+    app = create_app(lambda: FakeTranscriber([]), data_root=tmp_path)
+    with TestClient(app) as client:
+        with client.websocket_connect("/sessions") as first:
+            first.send_json({"session_id": "dup", "file": FIXTURE, "speed": 0.25})
+            assert parse_event(first.receive_text()).type == "session.started"
+            assert client.get("/healthz").json()["sessions"] == ["dup"]
+            size = (tmp_path / "dup" / "audio.raw").stat().st_size
+            with client.websocket_connect("/sessions") as second:
+                second.send_json({"session_id": "dup", "file": FIXTURE, "speed": 0})
+                event = parse_event(second.receive_text())
+            assert event.type == "session.ended" and event.reason == "error"
+            assert event.message == "session dup is already running"
+            assert (tmp_path / "dup" / "audio.raw").stat().st_size >= size
+        deadline = time.monotonic() + 10
+        while client.get("/healthz").json()["sessions"] and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert client.get("/healthz").json()["sessions"] == []
+
+
+def test_healthz_lists_running_sessions(tmp_path: Path):
+    app = create_app(lambda: FakeTranscriber([]), data_root=tmp_path)
+    with TestClient(app) as client:
+        assert client.get("/healthz").json()["sessions"] == []
+
+
+@needs_ffmpeg
+def test_a_failed_start_does_not_leave_the_id_running(tmp_path: Path):
+    app = create_app(lambda: FakeTranscriber([]), data_root=tmp_path)
+    with TestClient(app) as client:
+        with client.websocket_connect("/sessions") as ws:
+            ws.send_json({"session_id": "bad", "replay_of": "nope"})
+            assert parse_event(ws.receive_text()).reason == "error"
+        assert client.get("/healthz").json()["sessions"] == []
+
+
+@needs_ffmpeg
+def test_record_false_writes_nothing_but_the_registry(tmp_path: Path):
+    app = create_app(lambda: FakeTranscriber([]), data_root=tmp_path)
+    with TestClient(app) as client, client.websocket_connect("/sessions") as ws:
+        ws.send_json({"session_id": "nr", "file": FIXTURE, "speed": 0, "record": False})
+        while parse_event(ws.receive_text()).type != "session.ended":
+            pass
+    files = {p.name for p in (tmp_path / "nr").glob("*")} if (tmp_path / "nr").exists() else set()
+    assert files <= {"registry.json"}
+
+
+def _voice_app(tmp_path: Path, n: int = 3):
+    from speech.diarizer import LocalSpeaker
+    import numpy as np
+
+    def voice():
+        return [[LocalSpeaker("SPEAKER_00", np.array([1.0, 0.0], dtype=np.float32), [(0.0, 2.0)])]]
+
+    return create_app(lambda: FakeTranscriber([]), data_root=tmp_path, diarizer_factory=lambda: FakeDiarizer(voice() * n))
+
+
+def _run_leg(client, **start):
+    events = []
+    with client.websocket_connect("/sessions") as ws:
+        ws.send_json({"file": FIXTURE, "speed": 0, "record": False, **start})
+        while True:
+            e = parse_event(ws.receive_text())
+            events.append(e)
+            if e.type == "session.ended":
+                return events
+
+
+@needs_ffmpeg
+def test_registry_from_loads_the_other_sessions_registry(tmp_path: Path):
+    with TestClient(_voice_app(tmp_path)) as client:
+        first = _run_leg(client, session_id="src")
+        assert [e.speaker_id for e in first if e.type == "speaker.new"] == ["S1"]
+        second = _run_leg(client, session_id="other", registry_from="src")
+        turns = [e for e in second if e.type == "diar.turns"]
+        assert turns and turns[0].turns[0].speaker_id == "S1"
+        assert not [e for e in second if e.type == "speaker.new"]
+
+
+@needs_ffmpeg
+def test_registry_from_without_a_registry_starts_fresh_from_the_floor(tmp_path: Path):
+    with TestClient(_voice_app(tmp_path)) as client:
+        events = _run_leg(client, session_id="x", registry_from="ghost", speaker_floor=4)
+    assert [e.speaker_id for e in events if e.type == "speaker.new"] == ["S5"]
+
+
+@needs_ffmpeg
+def test_an_old_registry_is_ignored_by_a_start_at_zero(tmp_path: Path):
+    with TestClient(_voice_app(tmp_path)) as client:
+        _run_leg(client, session_id="old", speaker_floor=3)
+        events = _run_leg(client, session_id="old")
+        assert [e.speaker_id for e in events if e.type == "speaker.new"] == ["S1"]
+        events = _run_leg(client, session_id="old", speaker_floor=2)
+        assert [e.speaker_id for e in events if e.type == "speaker.new"] == ["S3"]

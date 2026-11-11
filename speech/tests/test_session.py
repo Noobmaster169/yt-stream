@@ -274,3 +274,26 @@ def test_nothing_is_processed_past_stop_at():
                 assert e.window.t1 <= stop_at + 1e-9
             if isinstance(e, Health):
                 assert e.t <= stop_at + 1e-9
+
+
+def test_recorder_cuts_back_to_start_at(tmp_path):
+    r = Recorder(tmp_path, "v")
+    r.write_audio(b"\1\0" * 160000)
+    r.close()
+    Recorder(tmp_path, "v", start_at=4.0).close()
+    assert (tmp_path / "v" / "audio.raw").stat().st_size == 128000
+
+
+def test_recorder_pads_a_gap_with_silence(tmp_path):
+    Recorder(tmp_path, "v", start_at=2.0).close()
+    assert (tmp_path / "v" / "audio.raw").read_bytes() == b"\0" * 64000
+
+
+def test_recorder_without_start_at_appends(tmp_path):
+    r = Recorder(tmp_path, "v")
+    r.write_audio(b"ab")
+    r.close()
+    r = Recorder(tmp_path, "v")
+    r.write_audio(b"cd")
+    r.close()
+    assert (tmp_path / "v" / "audio.raw").read_bytes() == b"abcd"

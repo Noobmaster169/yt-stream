@@ -7,10 +7,22 @@ from speech.events import Event
 
 
 class Recorder:
-    def __init__(self, root: Path, session_id: str) -> None:
+    def __init__(self, root: Path, session_id: str, start_at: float = 0.0) -> None:
         directory = root / session_id
         directory.mkdir(parents=True, exist_ok=True)
-        self._audio = (directory / "audio.raw").open("ab")
+        path = directory / "audio.raw"
+        if start_at > 0:
+            # A byte offset in the file is t * 32000: cut what a failed leg wrote past start_at, or pad a gap.
+            size = int(start_at * 16000) * 2
+            with path.open("ab"):
+                pass
+            with path.open("r+b") as f:
+                f.seek(0, 2)
+                if f.tell() > size:
+                    f.truncate(size)
+                elif f.tell() < size:
+                    f.write(b"\0" * (size - f.tell()))
+        self._audio = path.open("ab")
         self._events = (directory / "events.jsonl").open("a", encoding="utf-8")
 
     def write_audio(self, frame: bytes) -> None:
