@@ -24,6 +24,16 @@ if [ -n "$(git status --porcelain)" ]; then
   echo "[$(date -Is)] clone is dirty, refusing to deploy" >> "$LOG"
   exit 1
 fi
+# A speech restart ends every running transcription session. Hold the whole deploy (the next pass tries
+# again) while speech lists a session, unless the newest commit says [deploy-now]. An unreachable speech holds nothing.
+if ! git diff --quiet "$before" "$after" -- speech \
+   && ! git log -1 --format=%B "$after" | grep -qF '[deploy-now]'; then
+  health=$(curl -fs -m 5 "${SPEECH_HEALTH:-http://172.17.0.1:8100/healthz}" || true)
+  if printf '%s' "$health" | grep -q '"sessions": *\[ *"'; then
+    echo "[$(date -Is)] holding: speech has running sessions" >> "$LOG"
+    exit 0
+  fi
+fi
 git merge -q --ff-only origin/main
 echo "[$(date -Is)] deploying $before -> $after" >> "$LOG"
 

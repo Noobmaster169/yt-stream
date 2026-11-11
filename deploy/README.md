@@ -55,7 +55,9 @@ accept on `localhost`, so open it as `localhost`, not by another host name. Afte
 
 A push to `main` reaches the box within three minutes: `auto-deploy.sh` fetches, and
 when the commit changed it rebuilds the api image when `backend/` changed, the proxy image
-when `proxy/` changed, the web image when `frontend/` changed, and restarts speech when `speech/` changed. It never writes `.env`
+when `proxy/` changed, the web image when `frontend/` changed, and restarts speech when `speech/` changed. While speech's `/healthz` lists a running session the whole deploy
+is held back (logged as `holding: speech has running sessions`) and retried on the next pass, unless the newest commit
+message says `[deploy-now]`; test it with `bash deploy/test-auto-deploy.sh`. It never writes `.env`
 and never touches Postgres data. Since phase 3 the stack also needs `CLAUDE_CODE_OAUTH_TOKEN`
 in `~/yt-stream/.env` or every extraction call is stored as failed; see step 7 below.
 Since phase 4, until the box's backend has rolled forward, the new frontend's topics panel
