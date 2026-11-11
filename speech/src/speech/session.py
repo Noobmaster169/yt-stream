@@ -15,6 +15,7 @@ from speech.diarization import Diarization
 from speech.diarizer import Diarizer
 from speech.events import Event, Health, SessionEnded, SessionStarted, StartMessage
 from speech.recorder import Recorder
+from speech.registry import Registry
 from speech.source import Source
 
 
@@ -26,6 +27,8 @@ def run_session(
     now: Callable[[], float] = time.time,
     stop: threading.Event | None = None,
     diarizer: Diarizer | None = None,
+    registry: Registry | None = None,
+    persist: Callable[[dict], None] | None = None,
 ) -> Iterator[Event]:
     chunker = Chunker(start.config.chunk_min_s, start.config.chunk_max_s, start.config.silence_s)
     started_wall = now()
@@ -92,7 +95,7 @@ def run_session(
         first_t = source.first_t
         clock = StreamClock(start_s=first_t)
         if use_diarization:
-            diarization = Diarization(start.config, diarizer, now, start_t=first_t)
+            diarization = Diarization(start.config, diarizer, now, start_t=first_t, registry=registry, persist=persist)
         yield started(first_t)
         for raw in itertools.chain([first], frames):
             # A frame is processed only if it ends by stop_at; the one that would pass it ends the session.

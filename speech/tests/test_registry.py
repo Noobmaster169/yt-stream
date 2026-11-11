@@ -94,3 +94,38 @@ def test_zero_vector_scores_zero_and_becomes_new():
     reg.match([(A, 0.0, 1.0)])
     [out] = reg.match([(vec(0, 0, 0), 2.0, 3.0)])
     assert out.new and out.scores == {"S1": 0.0}
+
+
+def test_a_restored_registry_matches_a_known_voice_and_numbers_new_ones_after_it():
+    import json
+
+    r = Registry(0.6, 0.75)
+    r.match([(vec(1, 0, 0), 0, 1), (vec(0, 1, 0), 0, 1)])
+    r2 = Registry.restore(json.loads(json.dumps(r.snapshot())), 0.6, 0.75)
+    got = r2.match([(vec(1, 0, 0), 5, 6), (vec(0, 0, 1), 5, 6)])
+    assert [g.speaker_id for g in got] == ["S1", "S3"] and not got[0].new
+
+
+def test_floor_numbers_fresh_voices_after_it():
+    assert Registry(0.6, 0.75, floor=8).match([(vec(1, 0, 0), 0, 1)])[0].speaker_id == "S9"
+
+
+def test_restore_takes_the_larger_of_created_and_floor():
+    r = Registry.restore({"created": 2, "entries": []}, 0.6, 0.75, floor=5)
+    assert r.match([(vec(1, 0), 0, 1)])[0].speaker_id == "S6"
+
+
+def test_store_round_trips_and_never_leaves_half_a_file(tmp_path):
+    from speech.registry_store import RegistryStore
+
+    RegistryStore(tmp_path).save({"created": 2, "entries": []})
+    assert RegistryStore(tmp_path).load()["created"] == 2
+    assert not (tmp_path / "registry.json.tmp").exists()
+
+
+def test_store_load_is_none_when_missing_or_corrupt(tmp_path):
+    from speech.registry_store import RegistryStore
+
+    assert RegistryStore(tmp_path).load() is None
+    (tmp_path / "registry.json").write_text("{not json")
+    assert RegistryStore(tmp_path).load() is None

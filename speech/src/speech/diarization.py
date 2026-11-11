@@ -55,13 +55,27 @@ class Diarization:
         if t1 >= self._next_merge:
             while self._next_merge <= t1:
                 self._next_merge += self.config.merge_every_s
-            events += [SpeakerMerged(speaker_id=gone, into=kept, score=score) for gone, kept, score in self.registry.merge()]
+            events += self._merge()
         return events
 
     def finish(self, t1: float) -> list[Event]:
         """At source end the tail since the last step would otherwise stay unlabelled, and a late voice unmerged."""
         events = self._window(t1) if self._ring and t1 > self._last_t1 else []
-        return events + [SpeakerMerged(speaker_id=gone, into=kept, score=score) for gone, kept, score in self.registry.merge()]
+        return events + self._merge()
+
+    def _merge(self) -> list[Event]:
+        merged = self.registry.merge()
+        if merged:
+            self._save()
+        return [SpeakerMerged(speaker_id=gone, into=kept, score=score) for gone, kept, score in merged]
+
+    def _save(self) -> None:
+        if self.persist is None:
+            return
+        try:
+            self.persist(self.registry.snapshot())
+        except OSError:
+            pass  # a full disk must not stop transcription
 
     def _window(self, t1: float) -> list[Event]:
         self._last_t1 = t1
@@ -74,6 +88,7 @@ class Diarization:
         usable = [s for s in locals_ if _usable(s, self.config.min_speech_s)]
         assignments = self.registry.match([(s.embedding, w0 + s.turns[0][0], w0 + s.turns[-1][1]) for s in usable])
         by_label = dict(zip((s.label for s in usable), assignments))
+        self._save()
 
         events: list[Event] = []
         matches: list[Match] = []

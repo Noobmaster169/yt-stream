@@ -13,6 +13,8 @@ from speech.asr import Transcriber, WhisperTranscriber
 from speech.diarizer import DEFAULT_DIAR_MODEL, Diarizer, PyannoteDiarizer
 from speech.events import SessionEnded, StartMessage
 from speech.recorder import Recorder
+from speech.registry import Registry
+from speech.registry_store import RegistryStore
 from speech.session import run_session
 from speech.source import FileSource, Source, SourceError, YoutubeSource, ffmpeg_raw_pcm
 
@@ -37,6 +39,23 @@ def describe(error: dict) -> str:
 async def refuse(ws: WebSocket, message: str) -> None:
     await ws.send_text(SessionEnded(reason="error", message=message).model_dump_json())
     await ws.close()
+
+
+def build_registry(start: StartMessage, data_root: Path) -> tuple[Registry, RegistryStore]:
+    """The leg's registry: the one it is told to inherit, or its own earlier legs', else a fresh one past the floor."""
+    config = start.config
+    own = RegistryStore(data_root / start.session_id)
+    saved = None
+    if start.registry_from is not None:
+        saved = RegistryStore(data_root / start.registry_from).load()
+    elif start.start_at > 0:
+        saved = own.load()
+    if saved is None:
+        return Registry(config.match_threshold, config.merge_threshold, floor=start.speaker_floor), own
+    try:
+        return Registry.restore(saved, config.match_threshold, config.merge_threshold, floor=start.speaker_floor), own
+    except (KeyError, TypeError, ValueError):
+        return Registry(config.match_threshold, config.merge_threshold, floor=start.speaker_floor), own
 
 
 def create_app(
@@ -91,7 +110,11 @@ def create_app(
             try:
                 # Loaded here so a diarizer that fails to load ends this session with an error event.
                 diar = diarizer() if start.config.diarize else None
-                for event in run_session(start, source, transcriber(), recorder=recorder, stop=stop, diarizer=diar):
+                registry, store = build_registry(start, data_root)
+                for event in run_session(
+                    start, source, transcriber(), recorder=recorder, stop=stop, diarizer=diar,
+                    registry=registry, persist=store.save,
+                ):
                     loop.call_soon_threadsafe(queue.put_nowait, event)
             except Exception as error:  # a model that fails to load is reported, never silent
                 loop.call_soon_threadsafe(queue.put_nowait, SessionEnded(reason="error", message=str(error)))

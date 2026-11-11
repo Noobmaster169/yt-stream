@@ -38,11 +38,36 @@ def _number(speaker_id: str) -> int:
 
 
 class Registry:
-    def __init__(self, match_threshold: float, merge_threshold: float) -> None:
+    def __init__(self, match_threshold: float, merge_threshold: float, floor: int = 0) -> None:
         self.match_threshold = match_threshold
         self.merge_threshold = merge_threshold
         self._entries: dict[str, _Entry] = {}
-        self._created = 0
+        self._created = floor
+
+    def snapshot(self) -> dict:
+        return {
+            "created": self._created,
+            "entries": [
+                {
+                    "speaker_id": e.speaker_id,
+                    "centroid": [float(x) for x in e.centroid],
+                    "n": e.n,
+                    "first_seen_t": e.first_seen_t,
+                    "last_seen_t": e.last_seen_t,
+                }
+                for e in self._entries.values()
+            ],
+        }
+
+    @classmethod
+    def restore(cls, data: dict, match_threshold: float, merge_threshold: float, floor: int = 0) -> "Registry":
+        r = cls(match_threshold, merge_threshold)
+        for e in data["entries"]:
+            r._entries[e["speaker_id"]] = _Entry(
+                e["speaker_id"], np.array(e["centroid"], dtype=np.float64), int(e["n"]), float(e["first_seen_t"]), float(e["last_seen_t"])
+            )
+        r._created = max(int(data["created"]), floor)
+        return r
 
     def ids(self) -> list[str]:
         return list(self._entries)

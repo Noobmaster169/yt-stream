@@ -131,3 +131,29 @@ def test_finish_with_no_audio_does_nothing():
 def test_diarization_first_window_is_one_step_after_start_t():
     d = Diarization(SessionConfig(), FakeDiarizer([[]]), start_t=600.0)
     assert d.push(FRAME, 605.0) == [] and d.push(FRAME, 610.0) != []
+
+
+def test_persist_is_called_after_each_window_and_merge_and_oserror_is_swallowed():
+    saved = []
+    voice = [LocalSpeaker("SPEAKER_00", emb(1, 0.05), [(0.0, 8.0)])]
+    d = Diarization(SessionConfig(), FakeDiarizer([voice]), persist=lambda s: saved.append(s))
+    feed(d, 10.0)
+    assert saved and saved[0]["entries"][0]["speaker_id"] == "S1"
+
+    def full(_):
+        raise OSError("disk full")
+
+    d = Diarization(SessionConfig(), FakeDiarizer([voice]), persist=full)
+    assert any(isinstance(e, DiarTurns) for e in feed(d, 10.0))
+
+
+def test_persist_is_called_after_a_merge_that_merged():
+    from speech.registry import Registry
+
+    r = Registry(0.99, 0.5)
+    r.match([(emb(1, 0), 0, 1), (emb(0.9, 0.3), 0, 1)])
+    saved = []
+    d = Diarization(SessionConfig(), FakeDiarizer([]), registry=r, persist=lambda s: saved.append(s))
+    events = d.finish(1.0)
+    assert any(isinstance(e, SpeakerMerged) for e in events)
+    assert len(saved[-1]["entries"]) == 1

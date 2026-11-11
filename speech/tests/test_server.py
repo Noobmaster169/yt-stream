@@ -129,3 +129,61 @@ def test_build_source_passes_start_and_speed(tmp_path):
     (tmp_path / "r" / "audio.raw").write_bytes(b"")
     replay = build_source(StartMessage(session_id="s", replay_of="r", start_at=5.0), tmp_path)
     assert replay.first_t == 5.0
+
+
+@needs_ffmpeg
+def test_server_resumes_labels_from_the_previous_legs_registry(tmp_path: Path):
+    from speech.diarizer import LocalSpeaker
+    import numpy as np
+
+    def voice():
+        return [[LocalSpeaker("SPEAKER_00", np.array([1.0, 0.0], dtype=np.float32), [(0.0, 2.0)])]]
+
+    app = create_app(
+        lambda: FakeTranscriber([]),
+        data_root=tmp_path,
+        diarizer_factory=lambda: FakeDiarizer(voice() * 3),
+    )
+
+    def leg(**extra):
+        events = []
+        with client.websocket_connect("/sessions") as ws:
+            ws.send_json({"session_id": "r1", "file": FIXTURE, "speed": 0, **extra})
+            while True:
+                e = parse_event(ws.receive_text())
+                events.append(e)
+                if e.type == "session.ended":
+                    return events
+
+    with TestClient(app) as client:
+        first = leg()
+        assert [e.speaker_id for e in first if e.type == "speaker.new"] == ["S1"]
+        assert (tmp_path / "r1" / "registry.json").exists()
+        second = leg(start_at=1.0)
+        turns = [e for e in second if e.type == "diar.turns"]
+        assert turns and turns[0].turns[0].speaker_id == "S1"
+        assert not [e for e in second if e.type == "speaker.new"]
+
+
+@needs_ffmpeg
+def test_a_corrupt_registry_file_gives_a_fresh_registry_with_the_floor(tmp_path: Path):
+    from speech.diarizer import LocalSpeaker
+    import numpy as np
+
+    (tmp_path / "c1").mkdir()
+    (tmp_path / "c1" / "registry.json").write_text("{nope")
+    app = create_app(
+        lambda: FakeTranscriber([]),
+        data_root=tmp_path,
+        diarizer_factory=lambda: FakeDiarizer([[LocalSpeaker("SPEAKER_00", np.array([1.0, 0.0], dtype=np.float32), [(0.0, 2.0)])]]),
+    )
+    with TestClient(app) as client, client.websocket_connect("/sessions") as ws:
+        ws.send_json({"session_id": "c1", "file": FIXTURE, "speed": 0, "start_at": 1.0, "speaker_floor": 4, "record": False})
+        ids = []
+        while True:
+            e = parse_event(ws.receive_text())
+            if e.type == "speaker.new":
+                ids.append(e.speaker_id)
+            if e.type == "session.ended":
+                break
+    assert ids == ["S5"]
