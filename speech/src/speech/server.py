@@ -104,7 +104,7 @@ def create_app(
             return
         try:
             source = build_source(start, data_root)
-            recorder = Recorder(data_root, start.session_id, start_at=start.start_at) if start.record else None
+            recorder = Recorder(data_root, start.session_id) if start.record else None
         except Exception as error:  # an unwritable data root must still answer with an event
             with lock:
                 running.discard(start.session_id)

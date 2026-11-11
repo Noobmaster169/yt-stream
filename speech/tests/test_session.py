@@ -280,12 +280,16 @@ def test_recorder_cuts_back_to_start_at(tmp_path):
     r = Recorder(tmp_path, "v")
     r.write_audio(b"\1\0" * 160000)
     r.close()
-    Recorder(tmp_path, "v", start_at=4.0).close()
+    r = Recorder(tmp_path, "v")
+    r.align(4.0)
+    r.close()
     assert (tmp_path / "v" / "audio.raw").stat().st_size == 128000
 
 
 def test_recorder_pads_a_gap_with_silence(tmp_path):
-    Recorder(tmp_path, "v", start_at=2.0).close()
+    r = Recorder(tmp_path, "v")
+    r.align(2.0)
+    r.close()
     assert (tmp_path / "v" / "audio.raw").read_bytes() == b"\0" * 64000
 
 
@@ -297,3 +301,12 @@ def test_recorder_without_start_at_appends(tmp_path):
     r.write_audio(b"cd")
     r.close()
     assert (tmp_path / "v" / "audio.raw").read_bytes() == b"abcd"
+
+
+def test_session_aligns_the_recording_to_where_the_audio_really_starts(tmp_path):
+    source = ListSource([LOUD], first_t=3.0)
+    recorder = Recorder(tmp_path, "al")
+    list(run_session(StartMessage(session_id="al", file="x", start_at=2.0), source, FakeTranscriber([]), recorder=recorder, now=ticking(0.01)))
+    recorder.close()
+    data = (tmp_path / "al" / "audio.raw").read_bytes()
+    assert data == b"\0" * 96000 + LOUD

@@ -94,6 +94,8 @@ def run_session(
         # The source knows where its first frame sits on the stream clock only once it has found it.
         first_t = source.first_t
         clock = StreamClock(start_s=first_t)
+        if recorder and (first_t > 0 or start.start_at > 0):
+            recorder.align(first_t)
         if use_diarization:
             diarization = Diarization(start.config, diarizer, now, start_t=first_t, registry=registry, persist=persist)
         yield started(first_t)
