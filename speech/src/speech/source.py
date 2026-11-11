@@ -168,6 +168,12 @@ def _exit_code(proc) -> int:
 
 # A recording is over when it has delivered its length, give or take the container's rounding.
 END_SLACK_S = 5.0
+# Reads from the start that must come back empty in a row before a live stream counts as having no rewind: one empty
+# read is as likely a transient failure, and taking it for no rewind would turn a resume's catch-up into a gap.
+NO_REWIND_AFTER = 3
+# Pacing credit a stalled consumer may spend at once, in seconds of real time: after a stall the source bursts this
+# much at most, then paces again, instead of pouring out everything the stall would have allowed.
+PACE_CREDIT_S = 1.0
 
 
 class YoutubeSource:
@@ -221,6 +227,7 @@ class YoutubeSource:
         was_live = False
         # Until a from-the-start read yields nothing (a stream with rewind turned off), a live stream is read from its start.
         from_start = True
+        empty_starts = 0
         while not self._stopped:
             try:
                 info = self._probe(self.url)
@@ -251,6 +258,9 @@ class YoutubeSource:
                     seen += 1
                     if skip > 0:
                         skip -= 1
+                        # Reading past an hour of delivered audio takes a while; a stop must not wait for it.
+                        if self._stopped:
+                            return
                         continue
                     got += 1
                     delivered += 1
@@ -258,7 +268,10 @@ class YoutubeSource:
                         if paced_from is None:
                             paced_from = self._now()
                         wait = paced_from + yielded * FRAME_S / self._max_speed - self._now()
-                        if wait > 0:
+                        if wait < -PACE_CREDIT_S:
+                            # Behind by more than the credit (a stall): move the origin so at most that much is left.
+                            paced_from += -wait - PACE_CREDIT_S
+                        elif wait > 0:
                             self._sleep(wait)
                     yielded += 1
                     yield frame
@@ -272,13 +285,18 @@ class YoutubeSource:
                 # Read to its end, or read again and found nothing new: the recording is over. Anything else was cut off.
                 if code == 0 and (not short or got == 0):
                     return
-            elif from_start and seen == 0 and yielded == 0:
+            elif from_start and yielded == 0:
+                empty_starts = empty_starts + 1 if seen == 0 else 0
+            switched = False
+            if info.live and from_start and yielded == 0 and empty_starts >= NO_REWIND_AFTER:
                 from_start = False
+                switched = True
                 # Rewind is off: the stream is joined at its edge, where its own clock says it has got to.
                 if info.started_at is not None:
                     self.first_t = floor_to_frame(self._now() - info.started_at)
                     delivered = round(self.first_t / FRAME_S)
-            failures = 0 if got else failures + 1
+            # The empty reads that showed rewind is off are not failures of the edge read that follows.
+            failures = 0 if got or switched else failures + 1
             if failures >= self._max_failures:
                 raise SourceError(f"no audio from {self.url} after {failures} attempts")
             self._sleep(2.0)

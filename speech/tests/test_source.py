@@ -111,9 +111,9 @@ def test_a_live_stream_that_drops_reconnects_from_the_start_and_skips_what_it_al
 
 
 def test_a_live_stream_with_no_rewind_falls_back_to_its_live_edge():
-    source, opened = youtube([LIVE, LIVE, RECORDING], live=[FakeProc(b"")], edge=[FakeProc(FRAME * 2)])
+    source, opened = youtube([LIVE, LIVE, LIVE, LIVE, RECORDING], live=[FakeProc(b"")] * 3, edge=[FakeProc(FRAME * 2)])
     assert len(list(source.frames())) == 2
-    assert opened == [("live", "https://yt/v"), ("edge", "edge")]
+    assert opened == [("live", "https://yt/v")] * 3 + [("edge", "edge")]
 
 
 def test_youtube_source_stops_when_told_and_names_its_url():
@@ -134,7 +134,7 @@ def test_youtube_source_retries_a_failed_probe_and_gives_up_after_consecutive_fa
     failing, _ = youtube([SourceError("yt-dlp failed")])
     with pytest.raises(SourceError):
         list(failing.frames())
-    silent, _ = youtube([LIVE], live=[FakeProc(b"")], edge=[FakeProc(b""), FakeProc(b""), FakeProc(b"")])
+    silent, _ = youtube([LIVE], live=[FakeProc(b"") for _ in range(3)], edge=[FakeProc(b""), FakeProc(b""), FakeProc(b"")])
     with pytest.raises(SourceError):
         list(silent.frames())
 
@@ -270,3 +270,73 @@ def test_probe_reads_the_release_timestamp(monkeypatch):
     assert run("not_live\t30\thttp://m\tNone\n").started_at is None
     with pytest.raises(SourceError):
         run("is_live\tNA\thttp://m\n")
+
+
+def test_a_resume_leg_whose_first_from_start_read_fails_once_still_rewinds():
+    # One empty read is a transient failure, not a stream without rewind: the next read from the start catches up.
+    source, opened = youtube([LIVE, LIVE, RECORDING], live=[FakeProc(b"", code=1), FakeProc(FRAME * 3)])
+    assert len(list(source.frames())) == 3
+    assert [kind for kind, *_ in opened] == ["live", "live"]
+
+
+def test_a_live_stream_falls_back_to_its_edge_only_after_three_empty_reads_from_the_start():
+    source, opened = youtube(
+        [LIVE, LIVE, LIVE, LIVE, RECORDING],
+        live=[FakeProc(b""), FakeProc(b"", code=1), FakeProc(b"")],
+        edge=[FakeProc(FRAME * 2)],
+    )
+    assert len(list(source.frames())) == 2
+    assert [kind for kind, *_ in opened] == ["live", "live", "live", "edge"]
+
+
+class CountingStream:
+    """A process output of `n` frames that counts its reads and calls `on_read(count)` after each."""
+
+    def __init__(self, n, on_read):
+        self.left = n
+        self.reads = 0
+        self.on_read = on_read
+
+    def read(self, size):
+        self.reads += 1
+        self.on_read(self.reads)
+        if self.left == 0:
+            return b""
+        self.left -= 1
+        return FRAME
+
+
+def test_a_stop_while_reading_past_delivered_audio_returns_at_once():
+    holder = {}
+    stream = CountingStream(1000, lambda reads: reads == 3 and holder["source"].stop())
+    proc = FakeProc(b"")
+    proc.stdout = stream
+    source = YoutubeSource(
+        "u", start_s=1000 * FRAME_S, probe=lambda url: LIVE, spawn=lambda url, live: proc, sleep=lambda s: None, now=lambda: 0.0,
+    )
+    holder["source"] = source
+    assert list(source.frames()) == []
+    assert stream.reads <= 4
+
+
+def test_after_a_stall_the_pacing_allows_at_most_a_second_of_burst():
+    slept: list[float] = []
+    clock = {"t": 50.0}
+
+    def sleep(x):
+        slept.append(x)
+        clock["t"] += x
+
+    s = YoutubeSource(
+        "u", max_speed=2.0, probe=lambda url: Probe(live=False, duration_s=10.0, media_url="m"),
+        spawn=numbered(20), sleep=sleep, now=lambda: clock["t"],
+    )
+    gen = s.frames()
+    for _ in range(3):
+        next(gen)
+    clock["t"] += 10.0  # the consumer stalled
+    before = sum(slept)
+    rest = list(gen)
+    assert len(rest) == 17
+    # 17 frames at 0.25 s each, less at most one second of credit (and the slot that lands exactly on time).
+    assert sum(slept) - before >= 17 * 0.25 - 1.25 - 0.01
