@@ -20,17 +20,26 @@ def _usable(local: LocalSpeaker, min_speech_s: float) -> bool:
 
 
 class Diarization:
-    def __init__(self, config: SessionConfig, diarizer: Diarizer, now: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self,
+        config: SessionConfig,
+        diarizer: Diarizer,
+        now: Callable[[], float] = time.time,
+        start_t: float = 0.0,
+        registry: Registry | None = None,
+        persist: Callable[[dict], None] | None = None,
+    ) -> None:
         self.config = config
         self.diarizer = diarizer
         self.now = now
-        self.registry = Registry(config.match_threshold, config.merge_threshold)
+        self.registry = registry if registry is not None else Registry(config.match_threshold, config.merge_threshold)
+        self.persist = persist
         self.gpu_ms = 0.0
         self._ring: deque[np.ndarray] = deque()
         self._ring_samples = 0
-        self._next_step = config.diar_step_s
-        self._next_merge = config.merge_every_s
-        self._last_t1 = 0.0
+        self._next_step = start_t + config.diar_step_s
+        self._next_merge = start_t + config.merge_every_s
+        self._last_t1 = start_t
 
     def push(self, frame: np.ndarray, t1: float) -> list[Event]:
         self._ring.append(frame)

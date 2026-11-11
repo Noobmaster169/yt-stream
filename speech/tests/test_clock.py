@@ -16,3 +16,9 @@ def test_clock_is_monotonic_across_many_frames():
         t0, t1 = clock.advance(8000)
         assert t0 == last and t1 > t0
         last = t1
+
+
+def test_clock_starts_at_its_offset():
+    c = StreamClock(start_s=120.0)
+    assert c.t == 120.0
+    assert c.advance(8000) == (120.0, 120.5)

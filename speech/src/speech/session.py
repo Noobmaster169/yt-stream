@@ -1,5 +1,6 @@
 """The loop: frames in, chunks cut, chunks transcribed, events out. Pure apart from the injected clock."""
 
+import itertools
 import threading
 import time
 from datetime import datetime, timezone
@@ -26,10 +27,11 @@ def run_session(
     stop: threading.Event | None = None,
     diarizer: Diarizer | None = None,
 ) -> Iterator[Event]:
-    clock = StreamClock()
+    clock = StreamClock(start_s=start.start_at)
     chunker = Chunker(start.config.chunk_min_s, start.config.chunk_max_s, start.config.silence_s)
     started_wall = now()
-    diarization = Diarization(start.config, diarizer, now) if diarizer is not None and start.config.diarize else None
+    use_diarization = diarizer is not None and start.config.diarize
+    diarization: Diarization | None = None
 
     def record(event: Event) -> Event:
         if recorder:
@@ -45,10 +47,13 @@ def run_session(
             yield record(segment)
         yield record(Health(
             t=clock.t,
-            lag_s=round((now() - started_wall) - chunk.t1, 3),
+            lag_s=round((now() - started_wall) - (chunk.t1 - first_t), 3),
             gpu_ms_asr=round(asr_ms, 1),
             gpu_ms_diar=diarization.gpu_ms if diarization is not None else 0.0,
             buffer_s=chunker.buffered_s,
+            behind_s=(
+                round(now() - (source.broadcast_start + clock.t), 3) if source.broadcast_start is not None else None
+            ),
         ))
 
     def ended(event: SessionEnded) -> SessionEnded:
@@ -59,16 +64,38 @@ def run_session(
             pass
         return event
 
-    stopped = False
-    try:
-        yield record(SessionStarted(
+    def started(start_at: float) -> SessionStarted:
+        return record(SessionStarted(
             session_id=start.session_id,
             started_at=datetime.now(timezone.utc).isoformat(),
             source=source.describe(),
-            models={"asr": transcriber.name, **({"diarization": diarization.diarizer.name} if diarization is not None else {})},
+            models={"asr": transcriber.name, **({"diarization": diarizer.name} if use_diarization else {})},
             config=start.config,
+            start_at=start_at,
+            broadcast_start=source.broadcast_start,
         ))
-        for raw in source.frames():
+
+    first_t = start.start_at
+    stopped = False
+    try:
+        try:
+            frames = iter(source.frames())
+            first = next(frames)
+        except StopIteration:
+            # Nothing to read (for instance a resume past the end of a recording): started, then over.
+            yield started(start.start_at)
+            yield record(SessionEnded(reason="source_ended"))
+            return
+        except Exception:
+            yield started(start.start_at)
+            raise
+        # The source knows where its first frame sits on the stream clock only once it has found it.
+        first_t = source.first_t
+        clock = StreamClock(start_s=first_t)
+        if use_diarization:
+            diarization = Diarization(start.config, diarizer, now, start_t=first_t)
+        yield started(first_t)
+        for raw in itertools.chain([first], frames):
             if stop is not None and stop.is_set():
                 stopped = True
                 source.stop()
@@ -83,6 +110,9 @@ def run_session(
             if diarization is not None:
                 for event in diarization.push(frame, clock.t):
                     yield record(event)
+            if start.stop_at is not None and clock.t >= start.stop_at:
+                source.stop()
+                break
         tail = chunker.flush()
         if tail:
             yield from transcribe(tail)

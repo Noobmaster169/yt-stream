@@ -126,3 +126,8 @@ def test_finish_with_no_audio_does_nothing():
     fake = FakeDiarizer([])
     assert Diarization(SessionConfig(), fake).finish(0.0) == []
     assert fake.calls == []
+
+
+def test_diarization_first_window_is_one_step_after_start_t():
+    d = Diarization(SessionConfig(), FakeDiarizer([[]]), start_t=600.0)
+    assert d.push(FRAME, 605.0) == [] and d.push(FRAME, 610.0) != []

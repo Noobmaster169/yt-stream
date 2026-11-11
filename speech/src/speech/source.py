@@ -16,6 +16,11 @@ class SourceError(Exception):
 
 
 class Source(Protocol):
+    # Stream time of the first frame; set by the source before it yields that frame.
+    first_t: float
+    # Unix seconds at which the broadcast began; None unless the source is live.
+    broadcast_start: float | None
+
     def frames(self) -> Iterator[bytes]: ...
     def stop(self) -> None: ...
     def describe(self) -> dict[str, str]: ...
@@ -169,6 +174,8 @@ class YoutubeSource:
         self._sleep = sleep
         self._max_failures = max_failures
         self._stopped = False
+        self.first_t = 0.0
+        self.broadcast_start: float | None = None
 
     def describe(self) -> dict[str, str]:
         return {"url": self.url}
@@ -243,6 +250,8 @@ class FileSource:
         self._spawn = spawn
         self._sleep = sleep
         self._stopped = False
+        self.first_t = 0.0
+        self.broadcast_start: float | None = None
 
     def describe(self) -> dict[str, str]:
         return {"file": self.path}

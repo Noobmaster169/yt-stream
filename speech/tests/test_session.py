@@ -16,8 +16,10 @@ QUIET = b"\x00" * FRAME_BYTES
 
 
 class ListSource:
-    def __init__(self, frames: list[bytes]) -> None:
+    def __init__(self, frames: list[bytes], first_t: float = 0.0) -> None:
         self._frames = frames
+        self.first_t = first_t
+        self.broadcast_start = None
         self.stopped = False
 
     def frames(self):
@@ -198,3 +200,54 @@ def test_stop_skips_the_tail_window():
     events = list(run_session(start, StopsAt13([LOUD] * 30), FakeTranscriber([]), now=ticking(0.0), stop=stop, diarizer=diarizer))
     assert diarizer.calls == [10.0]
     assert events[-1] == SessionEnded(reason="stopped")
+
+
+def test_session_times_are_absolute_from_start_at():
+    transcriber = FakeTranscriber([[Word(w="one", t0=0.0, t1=0.5, p=1.0)]] * 3)
+    start = StartMessage(session_id="s1", file="x.wav", start_at=600)
+    events = list(run_session(start, ListSource([LOUD] * 20, first_t=600.0), transcriber, now=ticking(0.0)))
+    assert isinstance(events[0], SessionStarted) and events[0].start_at == 600.0
+    segments = [e for e in events if isinstance(e, AsrSegment)]
+    assert segments and all(e.t0 >= 600.0 for e in segments)
+    assert [h.t for h in events if isinstance(h, Health)][0] > 600.0
+
+
+def test_stop_at_ends_the_session_as_source_ended():
+    start = StartMessage(session_id="s1", file="x.wav", start_at=600, stop_at=610)
+    source = ListSource([LOUD] * 40, first_t=600.0)
+    events = list(run_session(start, source, FakeTranscriber([[Word(w="a", t0=0.0, t1=0.5, p=1.0)]] * 5), now=ticking(0.0)))
+    assert events[-1] == SessionEnded(reason="source_ended")
+    assert max(e.t for e in events if isinstance(e, Health)) <= 610.5
+    assert source.stopped
+
+
+def test_a_source_with_no_frames_still_starts_at_start_at():
+    start = StartMessage(session_id="s1", file="x.wav", start_at=600)
+    events = list(run_session(start, ListSource([], first_t=600.0), FakeTranscriber([]), now=ticking(0.0)))
+    assert [type(e) for e in events] == [SessionStarted, SessionEnded]
+    assert events[0].start_at == 600.0 and events[1] == SessionEnded(reason="source_ended")
+
+
+def test_a_source_failing_before_its_first_frame_still_emits_started():
+    class Broken(ListSource):
+        def frames(self):
+            raise RuntimeError("manifest gone")
+
+    start = StartMessage(session_id="s1", file="x.wav", start_at=600)
+    events = list(run_session(start, Broken([]), FakeTranscriber([]), now=ticking(0.0)))
+    assert isinstance(events[0], SessionStarted) and events[0].start_at == 600.0
+    assert events[-1].reason == "error" and "manifest gone" in events[-1].message
+
+
+def test_behind_s_is_reported_only_for_a_source_with_a_broadcast_start():
+    class Live(ListSource):
+        def __init__(self, frames):
+            super().__init__(frames)
+            self.broadcast_start = 1000.0
+
+    start = StartMessage(session_id="s1", file="x.wav")
+    tr = lambda: FakeTranscriber([[Word(w="a", t0=0.0, t1=0.5, p=1.0)]] * 3)
+    live = [e for e in run_session(start, Live([LOUD] * 3), tr(), now=lambda: 1010.0) if isinstance(e, Health)]
+    assert live and live[-1].behind_s == 1010.0 - (1000.0 + 1.5)
+    plain = [e for e in run_session(start, ListSource([LOUD] * 3), tr(), now=lambda: 1010.0) if isinstance(e, Health)]
+    assert plain and all(h.behind_s is None for h in plain)
