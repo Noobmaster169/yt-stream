@@ -19,14 +19,14 @@ from speech.source import FileSource, Source, SourceError, YoutubeSource, ffmpeg
 
 def build_source(start: StartMessage, data_root: Path) -> Source:
     if start.url is not None:
-        return YoutubeSource(start.url)
+        return YoutubeSource(start.url, start_s=start.start_at, max_speed=start.max_speed)
     if start.replay_of is not None:
         recording = data_root / start.replay_of / "audio.raw"
         if not recording.is_file():
             raise SourceError(f"no recording for {start.replay_of}")
-        return FileSource(str(recording), speed=start.speed, spawn=ffmpeg_raw_pcm)
+        return FileSource(str(recording), speed=start.speed, spawn=ffmpeg_raw_pcm, start_s=start.start_at)
     assert start.file is not None
-    return FileSource(start.file, speed=start.speed)
+    return FileSource(start.file, speed=start.speed, start_s=start.start_at)
 
 
 def describe(error: dict) -> str:

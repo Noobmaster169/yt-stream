@@ -117,3 +117,15 @@ def test_replay_reads_the_original_recording(tmp_path: Path):
                     break
     assert events[-1].reason == "source_ended"
     assert (tmp_path / "again" / "audio.raw").stat().st_size == (tmp_path / "orig" / "audio.raw").stat().st_size
+
+
+def test_build_source_passes_start_and_speed(tmp_path):
+    from speech.events import StartMessage
+    from speech.server import build_source
+
+    youtube = build_source(StartMessage(session_id="s", url="https://y/v", start_at=12.0, max_speed=3.0), tmp_path)
+    assert youtube._start_s == 12.0 and youtube._max_speed == 3.0
+    (tmp_path / "r").mkdir()
+    (tmp_path / "r" / "audio.raw").write_bytes(b"")
+    replay = build_source(StartMessage(session_id="s", replay_of="r", start_at=5.0), tmp_path)
+    assert replay.first_t == 5.0

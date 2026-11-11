@@ -1,5 +1,6 @@
 """Where audio comes from: a YouTube URL (a recording or a live stream), or a file. Both yield s16le frames."""
 
+import math
 import subprocess
 import time
 from dataclasses import dataclass
@@ -53,12 +54,18 @@ class Probe:
     duration_s: float | None
     # The audio the resolver picked: a media file for a recording, the manifest at its live edge for a live stream.
     media_url: str
+    # Unix seconds at which a live broadcast began, when YouTube says; None if unknown.
+    started_at: float | None = None
+
+
+def floor_to_frame(seconds: float) -> float:
+    return math.floor(seconds / FRAME_S) * FRAME_S
 
 
 def probe_youtube(url: str) -> Probe:
     try:
         result = subprocess.run(
-            [*YTDLP, "--print", "%(live_status)s\t%(duration)s\t%(url)s", url],
+            [*YTDLP, "--print", "%(live_status)s\t%(duration)s\t%(url)s\t%(release_timestamp)s", url],
             capture_output=True,
             text=True,
             timeout=90,
@@ -69,19 +76,30 @@ def probe_youtube(url: str) -> Probe:
         raise SourceError(f"yt-dlp failed: {result.stderr.strip()[-500:]}")
     lines = [line for line in result.stdout.splitlines() if line.strip()]
     parts = lines[0].split("\t") if lines else []
-    if len(parts) != 3 or not parts[2].startswith("http"):
+    if len(parts) != 4 or not parts[2].startswith("http"):
         raise SourceError("yt-dlp resolved no stream URL")
-    status, duration, media_url = parts
+    status, duration, media_url, released = parts
     try:
         duration_s = float(duration)
     except ValueError:
         duration_s = None
-    return Probe(live=status == "is_live", duration_s=duration_s, media_url=media_url)
+    try:
+        started_at = float(released)
+    except ValueError:
+        started_at = None
+    return Probe(live=status == "is_live", duration_s=duration_s, media_url=media_url, started_at=started_at)
 
 
-def ffmpeg_pcm(input_url: str) -> subprocess.Popen:
-    cmd = [*FFMPEG, "-i", input_url, *PCM_OUT]
-    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+def _seek(start_s: float) -> list[str]:
+    return ["-ss", str(start_s)] if start_s > 0 else []
+
+
+def ffmpeg_pcm_args(input_url: str, start_s: float = 0.0) -> list[str]:
+    return [*FFMPEG, *_seek(start_s), "-i", input_url, *PCM_OUT]
+
+
+def ffmpeg_pcm(input_url: str, start_s: float = 0.0) -> subprocess.Popen:
+    return subprocess.Popen(ffmpeg_pcm_args(input_url, start_s), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 
 class Pipeline:
@@ -118,14 +136,18 @@ def ytdlp_pipe(url: str, live: bool) -> Pipeline:
     return Pipeline(downloader, decoder)
 
 
-def ffmpeg_raw_pcm(path: str) -> subprocess.Popen:
-    """A recording this service wrote: headerless PCM that ffmpeg cannot probe, so its format is given."""
-    cmd = [
+def ffmpeg_raw_pcm_args(path: str, start_s: float = 0.0) -> list[str]:
+    return [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        *_seek(start_s),
         "-f", "s16le", "-ar", str(SAMPLE_RATE), "-ac", "1",
         "-i", path, "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-acodec", "pcm_s16le", "-f", "s16le", "-",
     ]
-    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
+def ffmpeg_raw_pcm(path: str, start_s: float = 0.0) -> subprocess.Popen:
+    """A recording this service wrote: headerless PCM that ffmpeg cannot probe, so its format is given."""
+    return subprocess.Popen(ffmpeg_raw_pcm_args(path, start_s), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 
 def _end(proc) -> None:
@@ -161,20 +183,26 @@ class YoutubeSource:
     def __init__(
         self,
         url: str,
+        start_s: float = 0.0,
+        max_speed: float | None = None,
         probe: Callable[[str], Probe] = probe_youtube,
         spawn: Callable[[str, bool], Pipeline] = ytdlp_pipe,
         spawn_edge: Callable[[str], subprocess.Popen] = ffmpeg_pcm,
         sleep: Callable[[float], None] = time.sleep,
+        now: Callable[[], float] = time.time,
         max_failures: int = 5,
     ) -> None:
         self.url = url
+        self._start_s = floor_to_frame(start_s)
+        self._max_speed = max_speed
+        self._now = now
         self._probe = probe
         self._spawn = spawn
         self._spawn_edge = spawn_edge
         self._sleep = sleep
         self._max_failures = max_failures
         self._stopped = False
-        self.first_t = 0.0
+        self.first_t = self._start_s
         self.broadcast_start: float | None = None
 
     def describe(self) -> dict[str, str]:
@@ -184,7 +212,11 @@ class YoutubeSource:
         self._stopped = True
 
     def frames(self) -> Iterator[bytes]:
-        delivered = 0
+        # Frames of the stream already passed: the start offset counts, so a reconnect skips to the same place.
+        delivered = round(self._start_s / FRAME_S)
+        # Frames this source has yielded (not skipped), and when the first went out, for pacing.
+        yielded = 0
+        paced_from: float | None = None
         failures = 0
         was_live = False
         # Until a from-the-start read yields nothing (a stream with rewind turned off), a live stream is read from its start.
@@ -203,19 +235,32 @@ class YoutubeSource:
             if was_live and not info.live:
                 return
             was_live = info.live
+            if info.live:
+                self.broadcast_start = info.started_at
+            elif info.duration_s is not None and self._start_s >= info.duration_s:
+                return
             # Every read but one at the live edge begins at the top, so what was already delivered is read past, by count.
             at_edge = info.live and not from_start
             skip = 0 if at_edge else delivered
             proc = self._spawn_edge(info.media_url) if at_edge else self._spawn(self.url, info.live)
             got = 0
+            seen = 0
             finished = False
             try:
                 for frame in read_frames(proc.stdout):
+                    seen += 1
                     if skip > 0:
                         skip -= 1
                         continue
                     got += 1
                     delivered += 1
+                    if self._max_speed:
+                        if paced_from is None:
+                            paced_from = self._now()
+                        wait = paced_from + yielded * FRAME_S / self._max_speed - self._now()
+                        if wait > 0:
+                            self._sleep(wait)
+                    yielded += 1
                     yield frame
                     if self._stopped:
                         return
@@ -227,8 +272,12 @@ class YoutubeSource:
                 # Read to its end, or read again and found nothing new: the recording is over. Anything else was cut off.
                 if code == 0 and (not short or got == 0):
                     return
-            elif from_start and got == 0 and delivered == 0:
+            elif from_start and seen == 0 and yielded == 0:
                 from_start = False
+                # Rewind is off: the stream is joined at its edge, where its own clock says it has got to.
+                if info.started_at is not None:
+                    self.first_t = floor_to_frame(self._now() - info.started_at)
+                    delivered = round(self.first_t / FRAME_S)
             failures = 0 if got else failures + 1
             if failures >= self._max_failures:
                 raise SourceError(f"no audio from {self.url} after {failures} attempts")
@@ -242,15 +291,17 @@ class FileSource:
         self,
         path: str,
         speed: float = 1.0,
-        spawn: Callable[[str], subprocess.Popen] = ffmpeg_pcm,
+        spawn: Callable[[str, float], subprocess.Popen] = ffmpeg_pcm,
         sleep: Callable[[float], None] = time.sleep,
+        start_s: float = 0.0,
     ) -> None:
         self.path = path
         self.speed = speed
         self._spawn = spawn
         self._sleep = sleep
         self._stopped = False
-        self.first_t = 0.0
+        self._start_s = floor_to_frame(start_s)
+        self.first_t = self._start_s
         self.broadcast_start: float | None = None
 
     def describe(self) -> dict[str, str]:
@@ -260,7 +311,7 @@ class FileSource:
         self._stopped = True
 
     def frames(self) -> Iterator[bytes]:
-        proc = self._spawn(self.path)
+        proc = self._spawn(self.path, self._start_s)
         pause = FRAME_S / self.speed if self.speed > 0 else 0.0
         try:
             for frame in read_frames(proc.stdout):

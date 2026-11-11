@@ -29,7 +29,7 @@ def test_read_frames_yields_whole_frames_and_drops_the_tail():
 def test_file_source_paces_by_speed():
     sleeps: list[float] = []
     proc = FakeProc(b"\x00" * FRAME_BYTES * 3)
-    source = FileSource("x.wav", speed=2.0, spawn=lambda path: proc, sleep=sleeps.append)
+    source = FileSource("x.wav", speed=2.0, spawn=lambda path, start_s: proc, sleep=sleeps.append)
     assert len(list(source.frames())) == 3
     assert sleeps == pytest.approx([0.25, 0.25, 0.25])
 
@@ -37,7 +37,7 @@ def test_file_source_paces_by_speed():
 def test_file_source_speed_zero_never_sleeps():
     sleeps: list[float] = []
     proc = FakeProc(b"\x00" * FRAME_BYTES * 2)
-    source = FileSource("x.wav", speed=0, spawn=lambda path: proc, sleep=sleeps.append)
+    source = FileSource("x.wav", speed=0, spawn=lambda path, start_s: proc, sleep=sleeps.append)
     list(source.frames())
     assert sleeps == []
 
@@ -154,3 +154,119 @@ def test_raw_pcm_spawn_names_the_input_format(monkeypatch):
     # The format flags must come before -i: they describe the input, which has no header to probe.
     assert cmd[cmd.index("-i") - 6 : cmd.index("-i")] == ["-f", "s16le", "-ar", "16000", "-ac", "1"]
     assert cmd[cmd.index("-i") + 1] == "/data/s1/audio.raw"
+
+
+def numbered(n):
+    """A spawn whose process yields n frames, frame i being the byte i repeated."""
+    return lambda *args: FakeProc(b"".join(bytes([i]) * FRAME_BYTES for i in range(n)))
+
+
+def numbered_frame(i):
+    return bytes([i]) * FRAME_BYTES
+
+
+def timed_source(start_s=0.0, probe=RECORDING, now=lambda: 0.0, **kwargs):
+    return YoutubeSource("u", start_s=start_s, probe=lambda url: probe, sleep=lambda s: None, now=now, **kwargs)
+
+
+def test_recording_skips_to_start_and_reports_it():
+    s = timed_source(2.0, Probe(live=False, duration_s=5.0, media_url="m"), spawn=numbered(10))
+    out = list(s.frames())
+    assert s.first_t == 2.0 and out[0] == numbered_frame(4) and len(out) == 6
+
+
+def test_start_is_rounded_down_to_a_frame():
+    s = timed_source(2.3, Probe(live=False, duration_s=5.0, media_url="m"), spawn=numbered(10))
+    out = list(s.frames())
+    assert s.first_t == 2.0 and out[0] == numbered_frame(4)
+
+
+def test_start_past_the_end_of_a_recording_yields_nothing_and_never_spawns():
+    def boom(*args):
+        raise AssertionError("spawned")
+
+    s = timed_source(60.0, Probe(live=False, duration_s=5.0, media_url="m"), spawn=boom)
+    assert list(s.frames()) == []
+
+
+def test_live_edge_start_is_on_the_broadcast_clock():
+    s = timed_source(
+        100.0, Probe(live=True, duration_s=None, media_url="e", started_at=1000.0),
+        spawn=numbered(0), spawn_edge=numbered(3), now=lambda: 1400.2,
+    )
+    next(s.frames())
+    assert s.first_t == 400.0 and s.broadcast_start == 1000.0
+
+
+def test_live_edge_with_unknown_broadcast_start_uses_start_s():
+    s = timed_source(100.3, LIVE, spawn=numbered(0), spawn_edge=numbered(3))
+    next(s.frames())
+    assert s.first_t == 100.0 and s.broadcast_start is None
+
+
+def test_live_from_start_skips_and_reports_start():
+    s = timed_source(1.0, Probe(live=True, duration_s=None, media_url="e", started_at=1000.0), spawn=numbered(5))
+    gen = s.frames()
+    assert next(gen) == numbered_frame(2)
+    assert s.first_t == 1.0 and s.broadcast_start == 1000.0
+
+
+def test_max_speed_paces_delivered_frames():
+    slept: list[float] = []
+    clock = {"t": 50.0}
+
+    def sleep(x):
+        slept.append(x)
+        clock["t"] += x
+
+    s = YoutubeSource(
+        "u", max_speed=2.0, probe=lambda url: Probe(live=False, duration_s=3.0, media_url="m"),
+        spawn=numbered(6), sleep=sleep, now=lambda: clock["t"],
+    )
+    list(s.frames())
+    assert sum(slept) >= 1.25 - 0.01
+
+
+def test_max_speed_does_not_pace_skipped_frames():
+    slept: list[float] = []
+    s = YoutubeSource(
+        "u", start_s=2.0, max_speed=2.0, probe=lambda url: Probe(live=False, duration_s=5.0, media_url="m"),
+        spawn=numbered(10), sleep=slept.append, now=lambda: 0.0,
+    )
+    list(s.frames())
+    # The clock never moves: frame k waits for slot k*0.25, k=1..5 (skipped frames take no slot).
+    assert slept == pytest.approx([0.25 * k for k in range(1, 6)])
+
+
+def test_raw_recording_starts_at_offset():
+    from speech.source import ffmpeg_pcm_args, ffmpeg_raw_pcm_args
+
+    args = ffmpeg_raw_pcm_args("x", 30.0)
+    assert args[args.index("-ss") + 1] == "30.0" and args.index("-ss") < args.index("-i")
+    assert "-ss" not in ffmpeg_raw_pcm_args("x")
+    args = ffmpeg_pcm_args("u", 4.5)
+    assert args[args.index("-ss") + 1] == "4.5" and args.index("-ss") < args.index("-i")
+    assert "-ss" not in ffmpeg_pcm_args("u")
+
+
+def test_file_source_passes_its_start_to_spawn():
+    seen = []
+    source = FileSource("x", speed=0, start_s=3.0, spawn=lambda path, start_s: seen.append(start_s) or FakeProc(b""), sleep=lambda s: None)
+    list(source.frames())
+    assert seen == [3.0] and source.first_t == 3.0
+
+
+def test_probe_reads_the_release_timestamp(monkeypatch):
+    import subprocess as sp
+
+    from speech.source import probe_youtube
+
+    def run(out):
+        monkeypatch.setattr("speech.source.subprocess.run", lambda *a, **k: sp.CompletedProcess(a, 0, out, ""))
+        return probe_youtube("u")
+
+    assert run("is_live\tNA\thttp://m\t1700000000\n").started_at == 1700000000.0
+    assert run("is_live\tNA\thttp://m\tNA\n").started_at is None
+    assert run("not_live\t30\thttp://m\tNone\n").started_at is None
+    with pytest.raises(SourceError):
+        run("is_live\tNA\thttp://m\n")
