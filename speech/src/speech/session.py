@@ -27,7 +27,6 @@ def run_session(
     stop: threading.Event | None = None,
     diarizer: Diarizer | None = None,
 ) -> Iterator[Event]:
-    clock = StreamClock(start_s=start.start_at)
     chunker = Chunker(start.config.chunk_min_s, start.config.chunk_max_s, start.config.silence_s)
     started_wall = now()
     use_diarization = diarizer is not None and start.config.diarize
@@ -96,6 +95,10 @@ def run_session(
             diarization = Diarization(start.config, diarizer, now, start_t=first_t)
         yield started(first_t)
         for raw in itertools.chain([first], frames):
+            # A frame is processed only if it ends by stop_at; the one that would pass it ends the session.
+            if start.stop_at is not None and clock.t + len(raw) / 2 / clock.sample_rate > start.stop_at + 1e-9:
+                source.stop()
+                break
             if stop is not None and stop.is_set():
                 stopped = True
                 source.stop()
@@ -110,9 +113,9 @@ def run_session(
             if diarization is not None:
                 for event in diarization.push(frame, clock.t):
                     yield record(event)
-            if start.stop_at is not None and clock.t >= start.stop_at:
-                source.stop()
-                break
+        # A source told to stop ends its frames quietly; that is still a stop, not the end of the stream.
+        if stop is not None and stop.is_set():
+            stopped = True
         tail = chunker.flush()
         if tail:
             yield from transcribe(tail)

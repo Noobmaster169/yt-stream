@@ -251,3 +251,26 @@ def test_behind_s_is_reported_only_for_a_source_with_a_broadcast_start():
     assert live and live[-1].behind_s == 1010.0 - (1000.0 + 1.5)
     plain = [e for e in run_session(start, ListSource([LOUD] * 3), tr(), now=lambda: 1010.0) if isinstance(e, Health)]
     assert plain and all(h.behind_s is None for h in plain)
+
+
+def test_nothing_is_processed_past_stop_at():
+    def run(stop_at, n=40):
+        start = StartMessage(session_id="s1", file="x.wav", start_at=500, stop_at=stop_at)
+        tr = FakeTranscriber([[Word(w="a", t0=0.0, t1=0.2, p=1.0)]] * 5)
+        diar = FakeDiarizer([[LocalSpeaker("A", np.array([1.0, 0.0], dtype=np.float32), [(0.0, 3.0)])]] * 20)
+        return list(run_session(start, ListSource([LOUD] * n, first_t=600.0), tr, now=ticking(0.0), diarizer=diar))
+
+    # stop_at at the first frame: no audio at all.
+    events = run(600.0)
+    assert [type(e) for e in events] == [SessionStarted, SessionEnded] and events[-1].reason == "source_ended"
+    # stop_at mid-frame: the crossing frame is dropped whole.
+    for stop_at in (600.0, 603.25, 610.0, 610.25):
+        events = run(stop_at)
+        assert events[-1] == SessionEnded(reason="source_ended")
+        for e in events:
+            if isinstance(e, AsrSegment):
+                assert e.t1 <= stop_at + 1e-9
+            if isinstance(e, DiarTurns):
+                assert e.window.t1 <= stop_at + 1e-9
+            if isinstance(e, Health):
+                assert e.t <= stop_at + 1e-9
