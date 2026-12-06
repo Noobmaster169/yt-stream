@@ -17,6 +17,23 @@ Since 2026-09-23 the api runs on the Monash box behind `https://antiques-hazelnu
 with speech on the same box's GPU; `deploy/README.md` is the runbook. A push to `main` reaches
 the box within three minutes. The frontend is a Vercel project pointed at that URL.
 
+## ASR chunking for fast talkers (2026-12-06)
+
+On Bloomberg live, 50 to 66 % of ASR chunks were cut at the 15 s cap mid-speech, because a fast talker never leaves
+the quiet half-second the cutter waited for, and the word on the cut was lost or garbled. The cutter now moves a
+forced cut to the quietest 100 ms of the last 5 s, transcribes each chunk with the 2 s before it, keeps only the words
+whose midpoint is its own (the last second is taken from the next chunk), reads a chunk again without context when
+Whisper stops early on loud audio, and drops a word repeated across a join. Settings `cut_search_s`,
+`chunk_overlap_s`, `chunk_holdback_s`; all 0 is the old cutter.
+
+Measured on the box with the real `run_session`, seven 5 min excerpts of stored audio (five of them the fastest
+stretches, 215 to 240 words a minute), against Whisper large-v3 run once over each whole excerpt: words missing
+144 before, 102 after (-29 %); difference from the reference 3.85 % before, 3.40 % after; extra words 60 and 62.
+Two excerpts got slightly worse (+0.6 and +1.0 points, substitutions where a chunk heard different context). Cost:
+about 15 % more GPU time per chunk, and the last second of a chunk reaches the transcript with the next chunk. The
+reference is the same model, so words Whisper drops in both readings are not counted. Five long transcript gaps
+over loud audio in stored sessions were checked and held no speech (music, breaks).
+
 ## Deferred
 
 Anything found outside the current phase's scope is written here, not built.
