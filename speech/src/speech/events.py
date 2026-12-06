@@ -9,6 +9,12 @@ class SessionConfig(BaseModel):
     chunk_min_s: float = 5.0
     chunk_max_s: float = 15.0
     silence_s: float = 0.5
+    # A fast talker leaves no silent half-second: at chunk_max_s the cut goes to the quietest moment of the last
+    # cut_search_s, each chunk is transcribed with chunk_overlap_s of the audio before it, and its last
+    # chunk_holdback_s of words are taken from the next chunk instead. All three at 0 is the cutter before 2026-12.
+    cut_search_s: float = Field(5.0, ge=0)
+    chunk_overlap_s: float = Field(2.0, ge=0)
+    chunk_holdback_s: float = Field(1.0, ge=0)
     model: str = "large-v3"
     language: str = "en"
     # Diarization. Thresholds live here so a replay can change them without a deploy.
@@ -19,6 +25,13 @@ class SessionConfig(BaseModel):
     merge_threshold: float = 0.75
     merge_every_s: float = 120.0
     min_speech_s: float = 1.5
+
+    @model_validator(mode="after")
+    def holdback_within_overlap(self) -> "SessionConfig":
+        # The next chunk must hear the words this one holds back, or they are lost.
+        if self.chunk_holdback_s > self.chunk_overlap_s:
+            raise ValueError("chunk_holdback_s cannot exceed chunk_overlap_s")
+        return self
 
 
 class StartMessage(BaseModel):

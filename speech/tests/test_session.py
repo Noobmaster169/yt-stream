@@ -45,7 +45,9 @@ def ticking(step: float):
 def test_session_emits_started_segments_health_and_ended():
     frames = [LOUD] * 10 + [QUIET] + [LOUD] * 10 + [QUIET]  # two 5.5 s chunks
     transcriber = FakeTranscriber([[Word(w="one", t0=0.0, t1=0.5, p=1.0)], [Word(w="two", t0=0.0, t1=0.5, p=1.0)]])
-    start = StartMessage(session_id="s1", file="x.wav")
+    # The cutter without overlap: each chunk's word times are relative to the chunk's own start.
+    plain = SessionConfig(cut_search_s=0, chunk_overlap_s=0, chunk_holdback_s=0)
+    start = StartMessage(session_id="s1", file="x.wav", config=plain)
     events = list(run_session(start, ListSource(frames), transcriber, now=ticking(0.0)))
     assert isinstance(events[0], SessionStarted)
     assert events[0].session_id == "s1" and events[0].models == {"asr": "fake"} and events[0].source == {"file": "list"}
@@ -98,7 +100,9 @@ def test_lag_is_wall_elapsed_minus_stream_time():
 def test_recorder_writes_audio_and_events(tmp_path: Path):
     frames = [LOUD] * 10 + [QUIET]
     transcriber = FakeTranscriber([[Word(w="x", t0=0.0, t1=0.5, p=1.0)]])
-    start = StartMessage(session_id="rec1", file="x.wav")
+    # Without overlap, so the end has no held-back second to transcribe again.
+    plain = SessionConfig(cut_search_s=0, chunk_overlap_s=0, chunk_holdback_s=0)
+    start = StartMessage(session_id="rec1", file="x.wav", config=plain)
     recorder = Recorder(tmp_path, "rec1")
     list(run_session(start, ListSource(frames), transcriber, recorder=recorder, now=ticking(0.0)))
     recorder.close()
@@ -310,3 +314,18 @@ def test_session_aligns_the_recording_to_where_the_audio_really_starts(tmp_path)
     recorder.close()
     data = (tmp_path / "al" / "audio.raw").read_bytes()
     assert data == b"\0" * 96000 + LOUD
+
+
+def test_overlap_reads_a_boundary_word_once_from_the_chunk_that_heard_it_whole():
+    frames = [LOUD] * 10 + [QUIET] + [LOUD] * 10 + [QUIET]  # chunks cut at 5.5 s and 11 s
+    transcriber = FakeTranscriber([
+        # Chunk 1 (0 to 5.5 s): "cut" ends inside the held-back last second, so chunk 2 gives it.
+        [Word(w="one", t0=1.0, t1=1.4, p=1.0), Word(w="cut", t0=4.9, t1=5.3, p=1.0)],
+        # Chunk 2 heard from 3.5 s: "one" is old context, "cut" whole, "two" new, "end" held back.
+        [Word(w="cut", t0=1.4, t1=1.8, p=1.0), Word(w="two", t0=4.0, t1=4.4, p=1.0), Word(w="end", t0=6.8, t1=7.2, p=1.0)],
+        # The flush hears the held-back second again from 9 s, so nothing said last is lost.
+        [Word(w="end", t0=1.3, t1=1.7, p=1.0)],
+    ])
+    start = StartMessage(session_id="s1", file="x.wav")
+    events = list(run_session(start, ListSource(frames), transcriber, now=ticking(0.0)))
+    assert [w.w for e in events if isinstance(e, AsrSegment) for w in e.words] == ["one", "cut", "two", "end"]
