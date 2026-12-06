@@ -8,7 +8,7 @@ from typing import Callable, Iterator
 
 import numpy as np
 
-from speech.asr import Transcriber, to_segment
+from speech.asr import Transcriber, drop_repeat, read_chunk
 from speech.chunker import Chunk, Chunker
 from speech.clock import StreamClock
 from speech.diarization import Diarization
@@ -30,7 +30,11 @@ def run_session(
     registry: Registry | None = None,
     persist: Callable[[dict], None] | None = None,
 ) -> Iterator[Event]:
-    chunker = Chunker(start.config.chunk_min_s, start.config.chunk_max_s, start.config.silence_s)
+    cfg = start.config
+    chunker = Chunker(
+        cfg.chunk_min_s, cfg.chunk_max_s, cfg.silence_s,
+        cut_search_s=cfg.cut_search_s, overlap_s=cfg.chunk_overlap_s, holdback_s=cfg.chunk_holdback_s,
+    )
     started_wall = now()
     use_diarization = diarizer is not None and start.config.diarize
     diarization: Diarization | None = None
@@ -40,11 +44,18 @@ def run_session(
             recorder.write_event(event)
         return event
 
+    # The last words sent, so the next chunk does not repeat one heard either side of the boundary.
+    last_words: list = []
+
     def transcribe(chunk: Chunk) -> Iterator[Event]:
         before = now()
-        words = transcriber.transcribe(chunk.audio)
+        segment = read_chunk(transcriber, chunk)
+        # Only overlapping chunks hear a word twice; without overlap a repeat at the join was said twice.
+        if len(chunk.context):
+            segment = drop_repeat(segment, last_words)
+        if segment:
+            last_words[:] = segment.words[-3:]
         asr_ms = (now() - before) * 1000.0
-        segment = to_segment(words, chunk.t0)
         if segment:
             yield record(segment)
         yield record(Health(
