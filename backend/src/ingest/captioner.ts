@@ -1,0 +1,118 @@
+import { readCaption } from "../agents/caption";
+import type { LlmClient } from "../agents/llm-client";
+import { loadPrompt } from "../agents/prompts/registry";
+import { CaptionConfig, type CaptionFrameEvent } from "../contracts";
+import type { Queryable } from "../db";
+import { childLogger } from "../lib/logger";
+import { captionVerdict, type ClosedSpan, closeAt, judgeSpan, type OpenSpan, pushReading, speechSeconds } from "../pipeline/captions";
+import { resolveId } from "../pipeline/naming";
+import type { Hub } from "../realtime/hub";
+import * as captions from "../repositories/captions";
+import * as diarization from "../repositories/diarization";
+import * as speakers from "../repositories/speakers";
+
+const log = childLogger({ module: "captioner" });
+
+const LOST_RACE = "speaker merged or named more strongly during the check";
+
+export interface Captioner {
+  /** A crop whose text changed: stored, read, and folded into the caption spans. Returns at once; the work is queued. */
+  onFrame(event: CaptionFrameEvent): void;
+  /** A diarization window arrived, so spans that ended before it are settled and can be judged. */
+  onWindow(): void;
+  /** The session is over: drain, close the open span, and judge every span left with the labels in force now. */
+  finish(): Promise<void>;
+}
+
+export type CaptionerFactory = (input: { db: Queryable; hub: Hub; sessionId: string; config: Record<string, unknown> }) => Captioner | null;
+
+export interface CaptionerDeps {
+  db: Queryable;
+  hub: Hub;
+  sessionId: string;
+  llm: LlmClient;
+  config: CaptionConfig;
+}
+
+/**
+ * One per live session. Captions are read and judged one at a time, in the order the frames came, on a queue of its
+ * own: a vision call that takes seconds never holds up transcript events.
+ */
+export function createCaptioner(deps: CaptionerDeps): Captioner {
+  const { db, hub, sessionId, llm, config } = deps;
+  const prompt = { ...loadPrompt("caption", config.caption_prompt), model: config.caption_model };
+  let queue: Promise<void> = Promise.resolve();
+  let open: OpenSpan | null = null;
+  // Closed spans waiting for diarization to settle their range, oldest first.
+  let pending: ClosedSpan[] = [];
+
+  const enqueue = (work: () => Promise<void>): Promise<void> => {
+    queue = queue.then(work).catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "caption step failed"));
+    return queue;
+  };
+
+  async function judge(span: ClosedSpan): Promise<void> {
+    const roster = await speakers.list(db, sessionId);
+    const turns = (await diarization.turnsInForce(db, sessionId, span.t0, span.t1)).map((t) => ({ ...t, speaker_id: resolveId(roster, t.speaker_id) }));
+    const verdict = judgeSpan(speechSeconds(turns, span.t0, span.t1), config);
+    const base = { name: span.name, title: span.title, text: span.text, t0: span.t0, t1: span.t1, firstFrameId: span.firstFrameId, shares: verdict.shares, speakerId: verdict.speakerId };
+    if (verdict.speakerId === null) {
+      await captions.insertSpan(db, sessionId, { ...base, status: "rejected", reason: verdict.reason });
+      return;
+    }
+    const share = verdict.shares[verdict.speakerId] ?? 0;
+    const kept = captionVerdict(roster.find((s) => s.speaker_id === verdict.speakerId), share);
+    if (kept !== null) {
+      await captions.insertSpan(db, sessionId, { ...base, status: "rejected", reason: kept });
+      return;
+    }
+    const named = await speakers.setCaptionName(db, sessionId, verdict.speakerId, { name: span.name, role: span.title, share, text: span.text, frameId: span.firstFrameId });
+    await captions.insertSpan(db, sessionId, { ...base, status: named ? "accepted" : "rejected", reason: named ? null : LOST_RACE });
+    if (named) hub.publish(sessionId, { type: "speaker", data: named });
+  }
+
+  async function judgeSettled(all = false): Promise<void> {
+    if (pending.length === 0) return;
+    const latest = await diarization.latestWindow(db, sessionId);
+    // A window that starts after the span's end has had its say over all of it: those labels are final.
+    const ready = all ? pending : pending.filter((s) => latest !== null && latest.t0 > s.t1);
+    pending = pending.filter((s) => !ready.includes(s));
+    for (const span of ready) await judge(span);
+  }
+
+  return {
+    onFrame(event) {
+      void enqueue(async () => {
+        const frame = await captions.insertFrame(db, sessionId, { t: event.t, ocrText: event.ocr_text, image: Buffer.from(event.jpeg_b64, "base64") });
+        const { call, reading } = await readCaption({ db, llm, sessionId, prompt }, { id: frame.id, t: frame.t, ocrText: event.ocr_text, jpegB64: event.jpeg_b64 });
+        if (call) hub.publish(sessionId, { type: "call", data: call });
+        const step = pushReading(open, reading);
+        open = step.open;
+        if (step.closed) pending.push(step.closed);
+        await judgeSettled();
+      });
+    },
+    onWindow() {
+      void enqueue(() => judgeSettled());
+    },
+    async finish() {
+      await enqueue(async () => {
+        if (open !== null) {
+          const latest = await diarization.latestWindow(db, sessionId);
+          pending.push(closeAt(open, latest?.t1 ?? open.lastT));
+          open = null;
+        }
+        await judgeSettled(true);
+      });
+    },
+  };
+}
+
+/** Reads the session's caption settings; null means this session does not name from captions. */
+export function captionerFactory(llm: LlmClient): CaptionerFactory {
+  return ({ db, hub, sessionId, config }) => {
+    const parsed = CaptionConfig.parse(config);
+    if (!parsed.captions) return null;
+    return createCaptioner({ db, hub, sessionId, llm, config: parsed });
+  };
+}
