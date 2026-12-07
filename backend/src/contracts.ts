@@ -269,6 +269,9 @@ export const CaptionConfig = z.object({
   captions: z.boolean().default(true),
   caption_share: z.number().min(0.5).max(1).default(0.7), // below half, two speakers could both "dominate" a span
   caption_min_speech_s: z.number().nonnegative().default(3),
+  // A span ends this long after its last reading at most: name captions were measured at one to five seconds on screen,
+  // and a headline that stays up can keep the next crop from being sent long after the name has gone.
+  caption_max_hold_s: z.number().positive().default(8),
   // Measured 2026-12-07 on a crop with a name caption beside a "HUSAIN:" headline: sonnet read the person (6.4 s), haiku called it other (6.8 s).
   caption_model: z.string().min(1).default("sonnet"),
   caption_prompt: z.string().regex(/^v\d+$/).default("v1"),

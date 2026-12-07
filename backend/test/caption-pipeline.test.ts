@@ -11,15 +11,22 @@ const turn = (t0: number, t1: number, speaker_id: string): Turn => ({ t0, t1, sp
 test("person readings with the same name (case and spacing ignored) form one span, closed by the next different reading", () => {
   let open: OpenSpan | null = null;
   const closed = [];
-  for (const r of [person(7, "Arif Husain"), person(9, "ARIF  HUSAIN"), { t: 20, frameId: 20, kind: "headline", name: null, title: null, text: "RATES" } as Reading]) {
-    const step = pushReading(open, r);
+  for (const r of [person(7, "Arif Husain"), person(9, "ARIF  HUSAIN"), { t: 15, frameId: 15, kind: "headline", name: null, title: null, text: "RATES" } as Reading]) {
+    const step = pushReading(open, r, 8);
     open = step.open;
     if (step.closed) closed.push(step.closed);
   }
   expect(open).toBeNull();
   expect(closed).toHaveLength(1);
-  expect(closed[0]).toMatchObject({ key: "arif husain", name: "Arif Husain", t0: 7, lastT: 9, t1: 20, firstFrameId: 7 });
-  expect(closeAt({ ...closed[0]!, lastT: 30 }, 25).t1).toBe(30);
+  expect(closed[0]).toMatchObject({ key: "arif husain", name: "Arif Husain", t0: 7, lastT: 9, t1: 15, firstFrameId: 7 });
+  expect(closeAt({ ...closed[0]!, lastT: 30 }, 25, 8).t1).toBe(30);
+  expect(closeAt({ ...closed[0]!, lastT: 30 }, 60, 8).t1).toBe(38);
+});
+
+test("a span ends at most caption_max_hold_s after its last reading", () => {
+  const first = pushReading(null, person(7, "Arif Husain"), 8);
+  const next = pushReading(first.open, { t: 40, frameId: 40, kind: "headline", name: null, title: null, text: "RATES" }, 8);
+  expect(next.closed).toMatchObject({ t0: 7, lastT: 7, t1: 15 });
 });
 
 test("dominance: clipped speech per id, no dominant speaker, a dominant one, and too little speech", () => {
@@ -40,8 +47,10 @@ test("captionVerdict keeps a caption name held at an equal or higher share", () 
     speaker_id: "S4", first_seen_t: 0, last_seen_t: 0, talk_s: 0, merged_into: null,
     name: "Arif Husain", role: null, name_confidence: 0.9, name_quote: null, name_call_id: null, name_source: "caption", name_frame_id: 7,
   };
-  expect(captionVerdict(base, 0.8)).toBe("keeps caption name Arif Husain at 0.90");
-  expect(captionVerdict(base, 0.95)).toBeNull();
-  expect(captionVerdict({ ...base, name_source: "transcript", name_confidence: 0.99 }, 0.8)).toBeNull();
-  expect(captionVerdict(undefined, 0.8)).toBeNull();
+  expect(captionVerdict(base, 0.8, "Jane Doe")).toBe("keeps caption name Arif Husain at 0.90");
+  expect(captionVerdict(base, 0.95, "Jane Doe")).toBeNull();
+  expect(captionVerdict({ ...base, name_source: "transcript", name_confidence: 0.99 }, 0.8, "Jane Doe")).toBeNull();
+  expect(captionVerdict(undefined, 0.8, "Jane Doe")).toBeNull();
+  // The name already held, seen again at no higher share, is not a rejection.
+  expect(captionVerdict(base, 0.8, "ARIF  HUSAIN")).toBeNull();
 });

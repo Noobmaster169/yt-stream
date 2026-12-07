@@ -21,19 +21,21 @@ export interface ClosedSpan extends OpenSpan {
   t1: number;
 }
 
-export function closeAt(open: OpenSpan, t: number): ClosedSpan {
-  return { ...open, t1: Math.max(t, open.lastT) };
+/** Closes the span at t, never before its last reading and never more than maxHoldS after it. */
+export function closeAt(open: OpenSpan, t: number, maxHoldS: number): ClosedSpan {
+  return { ...open, t1: Math.min(Math.max(t, open.lastT), open.lastT + maxHoldS) };
 }
 
 /**
  * One reading into the span being built. A person reading with the same name extends it; anything else (another name,
- * another kind, nothing on screen) closes it at that reading's t and opens a new span when it is a named person.
+ * another kind, nothing on screen) closes it at that reading's t, capped at maxHoldS past its last reading, and opens a
+ * new span when it is a named person.
  */
-export function pushReading(open: OpenSpan | null, r: Reading): { open: OpenSpan | null; closed: ClosedSpan | null } {
+export function pushReading(open: OpenSpan | null, r: Reading, maxHoldS: number): { open: OpenSpan | null; closed: ClosedSpan | null } {
   const name = r.kind === "person" ? (r.name?.trim() ?? "") : "";
   const key = name === "" ? null : nameKey(name);
   if (open && key === open.key) return { open: { ...open, title: open.title ?? r.title, lastT: Math.max(open.lastT, r.t) }, closed: null };
-  const closed = open ? closeAt(open, r.t) : null;
+  const closed = open ? closeAt(open, r.t, maxHoldS) : null;
   const next: OpenSpan | null = key === null ? null : { key, name, title: r.title, text: r.text ?? "", t0: r.t, lastT: r.t, firstFrameId: r.frameId };
   return { open: next, closed };
 }
@@ -74,9 +76,13 @@ export function judgeSpan(seconds: Record<string, number>, cfg: SpanConfig): { s
   return { speakerId: top, shares, reason: null };
 }
 
-/** Precedence between caption names: a caption name held at an equal or higher share stays. Null means the new one may land. */
-export function captionVerdict(current: Speaker | undefined, share: number): string | null {
+/**
+ * Precedence between caption names: a caption name held at an equal or higher share stays. Null means the new one may
+ * land, or is the name already held (the span then counts as accepted).
+ */
+export function captionVerdict(current: Speaker | undefined, share: number, name: string): string | null {
   if (current?.name_source !== "caption" || current.name === null) return null;
+  if (nameKey(current.name) === nameKey(name)) return null;
   const held = current.name_confidence ?? 0;
   return held >= share ? `keeps caption name ${current.name} at ${held.toFixed(2)}` : null;
 }

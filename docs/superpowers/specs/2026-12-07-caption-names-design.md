@@ -137,7 +137,9 @@ Calls run off the event handler (a queue per session), so a slow vision call nev
 
 - **Caption span.** Consecutive person readings with the same name (case and spacing ignored) form a span from the
   first reading's `t` to the `t` of the first later reading that differs (a different name, a non-person kind, or
-  none). Since a crop is sent only when its text changes, a span usually has one reading; that counts.
+  none). Since a crop is sent only when its text changes, a span usually has one reading; that counts. `t1` is capped
+  at the last reading plus `caption_max_hold_s` (default 8 s): name captions stay on screen one to five seconds, and a
+  headline that stays up can keep the next differing crop from being sent long after the name has gone.
 - **Settled.** A span is judged only once diarization has settled it: the backend has received a window whose `t0` is
   past the span's end (about 60 s later). Until then it waits.
 - **Dominance.** Using the speaker labels in force for the span (merges resolved), the speech time of each speaker id
@@ -186,8 +188,9 @@ it yet). The crop is served by an authed `GET /sessions/:id/caption-frames/:fram
 | `caption_change` | `0.5` |
 | `caption_share` | `0.7` |
 | `caption_min_speech_s` | `3.0` |
+| `caption_max_hold_s` | `8.0` |
 
-`caption_share` and `caption_min_speech_s` are read by the backend, and change on replay; the rest by speech, live only.
+`caption_share`, `caption_min_speech_s` and `caption_max_hold_s` are read by the backend, and change on replay; the rest by speech, live only.
 
 ## 7. Constraints
 

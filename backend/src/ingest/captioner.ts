@@ -4,7 +4,7 @@ import { loadPrompt } from "../agents/prompts/registry";
 import { CaptionConfig, type CaptionFrameEvent } from "../contracts";
 import type { Queryable } from "../db";
 import { childLogger } from "../lib/logger";
-import { captionVerdict, type ClosedSpan, closeAt, judgeSpan, type OpenSpan, pushReading, speechSeconds } from "../pipeline/captions";
+import { captionVerdict, type ClosedSpan, closeAt, judgeSpan, nameKey, type OpenSpan, pushReading, speechSeconds } from "../pipeline/captions";
 import { resolveId } from "../pipeline/naming";
 import type { Hub } from "../realtime/hub";
 import * as captions from "../repositories/captions";
@@ -91,13 +91,16 @@ export function createCaptioner(deps: CaptionerDeps): Captioner {
       return;
     }
     const share = verdict.shares[verdict.speakerId] ?? 0;
-    const kept = captionVerdict(roster.find((s) => s.speaker_id === verdict.speakerId), share);
+    const current = roster.find((s) => s.speaker_id === verdict.speakerId);
+    const kept = captionVerdict(current, share, span.name);
     if (kept !== null) {
       await captions.insertSpan(db, sessionId, { ...base, status: "rejected", reason: kept });
       return;
     }
     const named = await speakers.setCaptionName(db, sessionId, verdict.speakerId, { name: span.name, role: span.title, share, text: span.text, frameId: span.firstFrameId });
-    await captions.insertSpan(db, sessionId, { ...base, status: named ? "accepted" : "rejected", reason: named ? null : LOST_RACE });
+    // The same caption name seen again at no higher share changes nothing, and is still an accepted span.
+    const same = named === null && current?.name_source === "caption" && current.name !== null && nameKey(current.name) === nameKey(span.name);
+    await captions.insertSpan(db, sessionId, { ...base, status: named || same ? "accepted" : "rejected", reason: named || same ? null : LOST_RACE });
     if (named) hub.publish(sessionId, { type: "speaker", data: named });
   }
 
@@ -120,11 +123,16 @@ export function createCaptioner(deps: CaptionerDeps): Captioner {
   return {
     onFrame(event) {
       // The read starts now, alongside others; folding it into the spans waits its turn.
-      const result = slot(() => read(event));
+      // Caught here, not when the fold step gets to it: a store that fails meanwhile must not surface as an unhandled
+      // rejection, which would take the whole process down.
+      const result = slot(() => read(event)).catch((error: unknown) => {
+        log.error({ sessionId, t: event.t, err: error instanceof Error ? error.message : String(error) }, "caption read failed");
+        return null;
+      });
       void enqueue(async () => {
         const reading = await result;
         if (reading === null) return;
-        const step = pushReading(open, reading);
+        const step = pushReading(open, reading, config.caption_max_hold_s);
         open = step.open;
         if (step.closed) pending.push(step.closed);
         await judgeSettled();
@@ -138,7 +146,7 @@ export function createCaptioner(deps: CaptionerDeps): Captioner {
       await enqueue(async () => {
         if (open !== null) {
           const latest = await diarization.latestWindow(db, sessionId);
-          pending.push(closeAt(open, latest?.t1 ?? open.lastT));
+          pending.push(closeAt(open, latest?.t1 ?? open.lastT, config.caption_max_hold_s));
           open = null;
         }
         await judgeSettled(true);
