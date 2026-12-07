@@ -58,6 +58,13 @@ fi
 
 if ! git diff --quiet "$before" "$after" -- speech; then
   (cd speech && source "$HOME/miniforge3/bin/activate" diarize && pip install -e . -q) >> "$LOG" 2>&1
+  # rapidocr-onnxruntime depends on the CPU onnxruntime, which pip reinstalls over onnxruntime-gpu (the same module):
+  # when the GPU build is installed, put it back on top, so caption reading stays on the GPU.
+  (source "$HOME/miniforge3/bin/activate" diarize \
+    && if pip show -q onnxruntime-gpu 2>/dev/null && pip show -q onnxruntime 2>/dev/null; then
+         gpu=$(pip show onnxruntime-gpu | awk '/^Version:/{print $2}')
+         pip uninstall -y -q onnxruntime && pip install -q --force-reinstall --no-deps "onnxruntime-gpu==$gpu"
+       fi) >> "$LOG" 2>&1
   # run-speech.sh restarts it on the new code. The [p] keeps the pattern from matching this shell.
   pkill -f "[p]ython -m speech.server" || true
   echo "[$(date -Is)] speech restarted" >> "$LOG"
