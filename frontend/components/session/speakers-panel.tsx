@@ -44,11 +44,16 @@ export function SpeakersPanel({ state, onOpenCall }: { state: SessionState; onOp
                         ●<span className="sr-only">{isActive ? " active" : " quiet"}</span>
                       </span>
                       <span className={`min-w-0 truncate ${speaker.name ? "text-ink" : "text-ink-faint"}`}>{speaker.name ?? "unnamed"}</span>
+                      {speaker.name && speaker.name_source === "caption" && (
+                        <span className="shrink-0 text-[10px] text-ink-faint" title="name read from an on-screen caption">
+                          caption<span className="sr-only"> (from on-screen caption)</span>
+                        </span>
+                      )}
                       <span className="ml-auto shrink-0 text-ink">{speaker.merged_into ? `into ${speaker.merged_into}` : formatT(speaker.talk_s)}</span>
                     </span>
                     <span className="flex min-w-0 gap-2 pl-[3.25rem] text-xs text-ink-faint">
                       {speaker.role && <span className="min-w-0 truncate text-ink-dim">{speaker.role}</span>}
-                      {speaker.name_confidence !== null && <span className="tabular-nums">{speaker.name_confidence.toFixed(2)}</span>}
+                      {speaker.name_confidence !== null && speaker.name_source !== "caption" && <span className="tabular-nums">{speaker.name_confidence.toFixed(2)}</span>}
                       {merged.length > 0 && <span>+{merged.join(" +")}</span>}
                       <span className="ml-auto">since {formatT(speaker.first_seen_t)}</span>
                     </span>
@@ -59,7 +64,7 @@ export function SpeakersPanel({ state, onOpenCall }: { state: SessionState; onOp
                 </button>
                 {expanded && (
                   <div className="bg-panel pb-1">
-                    <SpeakerDetailView sessionId={state.session.id} speakerId={id} onOpenCall={onOpenCall} />
+                    <SpeakerDetailView sessionId={state.session.id} speakerId={id} speakers={state.speakers} onOpenCall={onOpenCall} />
                   </div>
                 )}
               </li>

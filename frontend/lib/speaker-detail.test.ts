@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import type { SpeakerDetail } from "./api/schemas";
 import { detailRows } from "./speaker-detail";
 
-const speaker = { speaker_id: "S2", first_seen_t: 0, last_seen_t: 30, talk_s: 12, merged_into: null, name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null };
+const speaker = { speaker_id: "S2", first_seen_t: 0, last_seen_t: 30, talk_s: 12, merged_into: null, name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null, name_source: null, name_frame_id: null };
 
 function window(id: number, t0: number, matches: SpeakerDetail["windows"][number]["matches"]) {
   return { id, t0, t1: t0 + 10, gpu_ms: 40, matches };
@@ -12,7 +12,7 @@ function window(id: number, t0: number, matches: SpeakerDetail["windows"][number
 test("rows run newest first and pick this speaker's match", () => {
   const detail: SpeakerDetail = {
     speaker,
-    proposals: [],
+    proposals: [], caption_spans: [],
     windows: [
       window(1, 0, [{ local: "SPEAKER_00", speech_s: 4, speaker_id: "S2", scores: {}, new: true }]),
       window(2, 10, [
@@ -34,12 +34,12 @@ test("rows run newest first and pick this speaker's match", () => {
 });
 
 test("a window without this speaker has no match and no scores", () => {
-  const detail: SpeakerDetail = { speaker, proposals: [], windows: [window(1, 0, [{ local: "A", speech_s: 1, speaker_id: "S9", scores: { S2: 0.1 }, new: false }])] };
+  const detail: SpeakerDetail = { speaker, proposals: [], caption_spans: [], windows: [window(1, 0, [{ local: "A", speech_s: 1, speaker_id: "S9", scores: { S2: 0.1 }, new: false }])] };
   expect(detailRows(detail, "S2")[0]).toMatchObject({ match: null, scores: [] });
 });
 
 test("caps at 30 windows", () => {
-  const detail: SpeakerDetail = { speaker, proposals: [], windows: Array.from({ length: 40 }, (_, i) => window(i, i * 10, [])) };
+  const detail: SpeakerDetail = { speaker, proposals: [], caption_spans: [], windows: Array.from({ length: 40 }, (_, i) => window(i, i * 10, [])) };
   const rows = detailRows(detail, "S2");
   expect(rows).toHaveLength(30);
   expect(rows[0].windowId).toBe(39);

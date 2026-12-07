@@ -1,6 +1,7 @@
 """The loop: frames in, chunks cut, chunks transcribed, events out. Pure apart from the injected clock."""
 
 import itertools
+import logging
 import threading
 import time
 from datetime import datetime, timezone
@@ -9,6 +10,7 @@ from typing import Callable, Iterator
 import numpy as np
 
 from speech.asr import Transcriber, drop_repeat, read_chunk
+from speech.captions import CaptionFeed
 from speech.chunker import Chunk, Chunker
 from speech.clock import StreamClock
 from speech.diarization import Diarization
@@ -17,6 +19,12 @@ from speech.events import Event, Health, SessionEnded, SessionStarted, StartMess
 from speech.recorder import Recorder
 from speech.registry import Registry
 from speech.source import Source
+
+log = logging.getLogger(__name__)
+
+# How long the end of a session waits for crops still being read. A recording's backlog on the CPU can take minutes;
+# a reader that hangs must not hold session.ended for ever.
+CAPTION_FINISH_TIMEOUT_S = 600.0
 
 
 def run_session(
@@ -29,6 +37,7 @@ def run_session(
     diarizer: Diarizer | None = None,
     registry: Registry | None = None,
     persist: Callable[[dict], None] | None = None,
+    captions: CaptionFeed | None = None,
 ) -> Iterator[Event]:
     cfg = start.config
     chunker = Chunker(
@@ -68,6 +77,14 @@ def run_session(
                 round(now() - (source.broadcast_start + clock.t), 3) if source.broadcast_start is not None else None
             ),
         ))
+
+    def caption_frames(upto_t: float) -> Iterator[Event]:
+        if captions is None:
+            return
+        for frame in captions.take(upto_t):
+            if recorder:
+                recorder.write_crop(frame)
+            yield record(frame)
 
     def ended(event: SessionEnded) -> SessionEnded:
         # The event already carries the first error; failing to write it must not replace that error.
@@ -129,6 +146,8 @@ def run_session(
             if diarization is not None:
                 for event in diarization.push(frame, clock.t):
                     yield record(event)
+            # A crop is handed on once the audio has reached its time, so frames and audio stay in step at any speed.
+            yield from caption_frames(clock.t)
         # A source told to stop ends its frames quietly; that is still a stop, not the end of the stream.
         if stop is not None and stop.is_set():
             stopped = True
@@ -138,6 +157,13 @@ def run_session(
         if diarization is not None and not stopped:
             for event in diarization.finish(clock.t):
                 yield record(event)
+        if captions is not None and not stopped:
+            # The video can run ahead of what has been read; a recording's last captions are still worth having.
+            if not captions.finish(timeout=CAPTION_FINISH_TIMEOUT_S):
+                log.warning("caption reader still busy after %.0f s; ending without its last crops", CAPTION_FINISH_TIMEOUT_S)
+        # At a clean end every crop read is handed on, up to stop_at for a leg that has one.
+        last = clock.t if stopped else (start.stop_at if start.stop_at is not None else float("inf"))
+        yield from caption_frames(last)
         yield record(SessionEnded(reason="stopped" if stopped else "source_ended"))
     except Exception as error:
         yield ended(SessionEnded(reason="error", message=str(error)))

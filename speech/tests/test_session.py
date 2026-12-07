@@ -329,3 +329,39 @@ def test_overlap_reads_a_boundary_word_once_from_the_chunk_that_heard_it_whole()
     start = StartMessage(session_id="s1", file="x.wav")
     events = list(run_session(start, ListSource(frames), transcriber, now=ticking(0.0)))
     assert [w.w for e in events if isinstance(e, AsrSegment) for w in e.words] == ["one", "cut", "two", "end"]
+
+
+class OneFrameFeed:
+    """Holds one caption frame until the audio clock reaches it."""
+
+    def __init__(self, frame) -> None:
+        self.frame = frame
+
+    def finish(self, timeout=None):
+        return True
+
+    def take(self, upto_t: float):
+        if self.frame is None or self.frame.t > upto_t:
+            return []
+        frame, self.frame = self.frame, None
+        return [frame]
+
+
+def test_a_caption_frame_follows_the_audio_that_reached_its_time_and_is_recorded(tmp_path: Path):
+    import base64
+
+    from speech.events import CaptionFrame
+
+    frame = CaptionFrame(t=0.7, ocr_text="TYLER KENDALL", jpeg_b64=base64.b64encode(b"jpeg").decode())
+    recorder = Recorder(tmp_path, "s1")
+    start = StartMessage(session_id="s1", file="x.wav")
+    events = list(run_session(start, ListSource([QUIET] * 3), FakeTranscriber([]), recorder=recorder, now=ticking(0.0), captions=OneFrameFeed(frame)))
+    recorder.close()
+    # Frames are 0.5 s: the second one takes the clock to 1.0 s, past 0.7.
+    assert [e.type for e in events].index("caption.frame") < [e.type for e in events].index("session.ended")
+    assert events[-1] == SessionEnded(reason="source_ended")
+    assert (tmp_path / "s1" / "frames" / "0.700.jpg").read_bytes() == b"jpeg"
+    row = json.loads((tmp_path / "s1" / "frames.jsonl").read_text())
+    assert row == {"t": 0.7, "file": "0.700.jpg", "ocr_text": "TYLER KENDALL"}
+    logged = [json.loads(line) for line in (tmp_path / "s1" / "events.jsonl").read_text().splitlines()]
+    assert {"type": "caption.frame", "t": 0.7, "ocr_text": "TYLER KENDALL"} in logged

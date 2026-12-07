@@ -5,6 +5,21 @@ from typing import Annotated, Literal, Union
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
 
+class Region(BaseModel):
+    """A rectangle in fractions of the whole frame; the default is the lower-third band where name captions sit."""
+
+    x0: float = 0.0
+    y0: float = 0.55
+    x1: float = 1.0
+    y1: float = 0.875
+
+    @model_validator(mode="after")
+    def ordered(self) -> "Region":
+        if not (0 <= self.x0 < self.x1 <= 1 and 0 <= self.y0 < self.y1 <= 1):
+            raise ValueError("need 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1")
+        return self
+
+
 class SessionConfig(BaseModel):
     chunk_min_s: float = 5.0
     chunk_max_s: float = 15.0
@@ -25,6 +40,12 @@ class SessionConfig(BaseModel):
     merge_threshold: float = 0.75
     merge_every_s: float = 120.0
     min_speech_s: float = 1.5
+    # Captions: frames of the caption region whose text changed, for naming speakers.
+    captions: bool = True
+    caption_every_s: float = Field(default=1.0, gt=0)
+    caption_region: Region = Region()
+    caption_masks: list[Region] = []
+    caption_change: float = Field(default=0.5, ge=0, le=1)
 
     @model_validator(mode="after")
     def holdback_within_overlap(self) -> "SessionConfig":
@@ -145,6 +166,15 @@ class Health(BaseModel):
     behind_s: float | None = None  # how far behind the live edge; None when not live
 
 
+class CaptionFrame(BaseModel):
+    """A crop of the caption region whose text changed; jpeg_b64 is the crop as base64 JPEG."""
+
+    type: Literal["caption.frame"] = "caption.frame"
+    t: float
+    ocr_text: str
+    jpeg_b64: str
+
+
 class SessionEnded(BaseModel):
     type: Literal["session.ended"] = "session.ended"
     reason: Literal["stopped", "source_ended", "error"]
@@ -152,7 +182,7 @@ class SessionEnded(BaseModel):
 
 
 Event = Annotated[
-    Union[SessionStarted, AsrSegment, DiarTurns, SpeakerNew, SpeakerMerged, Health, SessionEnded],
+    Union[SessionStarted, AsrSegment, DiarTurns, SpeakerNew, SpeakerMerged, Health, CaptionFrame, SessionEnded],
     Field(discriminator="type"),
 ]
 

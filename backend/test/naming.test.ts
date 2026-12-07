@@ -6,7 +6,7 @@ import { judgeProposals, nameMap, renderNameWindow, resolveId, selectNameWindow 
 
 const speaker = (id: string, extra: Partial<Speaker> = {}): Speaker => ({
   speaker_id: id, first_seen_t: 0, last_seen_t: 0, talk_s: 0, merged_into: null,
-  name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null, ...extra,
+  name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null, name_source: null, name_frame_id: null, ...extra,
 });
 const line = (t0: number, speaker_id: string | null, text: string): Line => ({ segment_id: 1, t0, t1: t0 + 4, speaker_id, text });
 const cfg = { name_window_s: 180, name_floor: 0.7 };
@@ -97,4 +97,14 @@ test("judgeProposals rejects a quote that never mentions the name, matching whol
   expect(judge("tom", "Thanks TOM.")).toEqual(["accepted", null]);
   expect(judge("K", "I also agree, K.")).toEqual(["rejected", "quote does not contain the name"]);
   expect(judge("Al", "I also agree, K.")).toEqual(["rejected", "quote does not contain the name"]);
+});
+
+test("a caption-named speaker (share below the floor) is not a candidate, a proposal for it is rejected, and the roster shows its caption name", () => {
+  const roster = [speaker("S1", { name: "Arif Husain", role: "Economist", name_confidence: 0.6, name_source: "caption", name_frame_id: 7 }), speaker("S2")];
+  const window = selectNameWindow([line(0, "S1", "I'm Arif Husain."), line(4, "S2", "Thanks Arif.")], roster, cfg)!;
+  expect(window).toMatchObject({ present: ["S1", "S2"], candidates: ["S2"] });
+  expect(selectNameWindow([line(0, "S1", "I'm Arif Husain.")], roster, cfg)).toBeNull();
+  const judged = judgeProposals([{ speaker_id: "S1", name: "Arif Husain", role: null, confidence: 0.99, quote: "I'm Arif Husain." }], window, roster, 0.7);
+  expect(judged.map((j) => [j.status, j.reason])).toEqual([["rejected", "S1 has a caption name"]]);
+  expect(renderNameWindow(window, roster).split("\n")[1]).toBe("S1: Arif Husain, Economist (from caption)");
 });

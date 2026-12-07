@@ -3,14 +3,20 @@ import io
 import pytest
 
 from speech.clock import FRAME_SAMPLES
-from speech.source import FRAME_BYTES, FRAME_S, FileSource, Probe, SourceError, YoutubeSource, read_frames
+from speech.events import Region
+from speech.source import FRAME_BYTES, FRAME_S, FileSource, Probe, SourceError, VideoSpec, YoutubeSource, read_frames
 
 
 class FakeProc:
-    def __init__(self, data: bytes, code: int = 0) -> None:
+    def __init__(self, data: bytes, code: int = 0, pictures: int | None = None) -> None:
         self.stdout = io.BytesIO(data)
+        # A read with video: `pictures` frames of the tiny SPEC below on the second output.
+        self.video = None if pictures is None else io.BytesIO(bytes(SPEC.width * SPEC.height * 3 * pictures))
         self.killed = False
         self.code = code
+
+    def end_video(self):
+        pass
 
     def wait(self, timeout=None):
         return self.code
@@ -47,7 +53,10 @@ RECORDING = Probe(live=False, duration_s=None, media_url="media")
 LIVE = Probe(live=True, duration_s=None, media_url="edge")
 
 
-def youtube(probes, **spawns):
+SPEC = VideoSpec(every_s=1.0, region=Region(), width=2, height=2)
+
+
+def youtube(probes, video=None, on_picture=None, **spawns):
     """A source whose probe answers from a list (the last answer repeats) and records what it was asked to open."""
     opened: list[tuple] = []
     answers = list(probes)
@@ -65,10 +74,13 @@ def youtube(probes, **spawns):
 
         return spawn
 
-    def spawn(url: str, live: bool):
-        return opener("live" if live else "recording")(url)
+    def spawn(url: str, live: bool, video=None):
+        return opener("live" if live else "recording")(url, *([video] if video is not None else []))
 
-    source = YoutubeSource("https://yt/v", probe=probe, spawn=spawn, spawn_edge=opener("edge"), sleep=lambda s: None, max_failures=3)
+    source = YoutubeSource(
+        "https://yt/v", probe=probe, spawn=spawn, spawn_edge=opener("edge"), sleep=lambda s: None, max_failures=3,
+        video=video, on_picture=on_picture,
+    )
     return source, opened
 
 
@@ -312,7 +324,7 @@ def test_a_stop_while_reading_past_delivered_audio_returns_at_once():
     proc = FakeProc(b"")
     proc.stdout = stream
     source = YoutubeSource(
-        "u", start_s=1000 * FRAME_S, probe=lambda url: LIVE, spawn=lambda url, live: proc, sleep=lambda s: None, now=lambda: 0.0,
+        "u", start_s=1000 * FRAME_S, probe=lambda url: LIVE, spawn=lambda url, live, video=None: proc, sleep=lambda s: None, now=lambda: 0.0,
     )
     holder["source"] = source
     assert list(source.frames()) == []
@@ -340,3 +352,41 @@ def test_after_a_stall_the_pacing_allows_at_most_a_second_of_burst():
     assert len(rest) == 17
     # 17 frames at 0.25 s each, less at most one second of credit (and the slot that lands exactly on time).
     assert sum(slept) - before >= 17 * 0.25 - 1.25 - 0.01
+
+
+def test_pictures_from_a_read_again_from_the_top_are_handed_on_once():
+    seen: list[float] = []
+    source, _ = youtube(
+        [Probe(live=False, duration_s=5 * FRAME_S + 60, media_url="media")],
+        video=SPEC,
+        on_picture=lambda t, rgb: seen.append(t),
+        recording=[FakeProc(FRAME * 2, code=1, pictures=3), FakeProc(FRAME * 3, pictures=5), FakeProc(FRAME * 3, pictures=5)],
+    )
+    list(source.frames())
+    assert seen == [0.0, 1.0, 2.0, 3.0, 4.0]
+
+
+
+class BrokenVideo:
+    def read(self, n):
+        raise OSError("video pipe broke")
+
+    def close(self):
+        pass
+
+
+def test_a_video_read_that_breaks_leaves_the_audio_running():
+    broken = FakeProc(FRAME * 4)
+    broken.video = BrokenVideo()
+    source, _ = youtube([RECORDING], video=SPEC, on_picture=lambda t, rgb: None, recording=[broken])
+    assert len(list(source.frames())) == 4
+
+
+def test_a_resumed_read_hands_on_no_picture_from_before_its_start():
+    seen: list[float] = []
+    source, _ = youtube(
+        [RECORDING], video=SPEC, on_picture=lambda t, rgb: seen.append(t), recording=[FakeProc(FRAME * 8, pictures=4)],
+    )
+    source._start_s = source.first_t = 2.0  # as a resume at 2 s sets them
+    list(source.frames())
+    assert seen == [2.0, 3.0]

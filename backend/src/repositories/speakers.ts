@@ -12,13 +12,16 @@ interface Row {
   name_confidence: number | null;
   name_quote: string | null;
   name_call_id: string | null;
+  name_source: "transcript" | "caption" | null;
+  name_frame_id: string | null;
 }
 
-const COLUMNS = "speaker_id, first_seen_t, last_seen_t, talk_s, merged_into, name, role, name_confidence, name_quote, name_call_id";
+const COLUMNS = "speaker_id, first_seen_t, last_seen_t, talk_s, merged_into, name, role, name_confidence, name_quote, name_call_id, name_source, name_frame_id";
 // The same columns read off the `s` alias of a self join.
 const S_COLUMNS = COLUMNS.split(", ").map((c) => `s.${c}`).join(", ");
 // bigint comes back as a string from pg.
-const toSpeaker = (row: Row): Speaker => Speaker.parse({ ...row, name_call_id: row.name_call_id === null ? null : Number(row.name_call_id) });
+const toNumber = (v: string | null): number | null => (v === null ? null : Number(v));
+const toSpeaker = (row: Row): Speaker => Speaker.parse({ ...row, name_call_id: toNumber(row.name_call_id), name_frame_id: toNumber(row.name_frame_id) });
 
 export async function upsert(
   db: Queryable,
@@ -56,26 +59,60 @@ export interface NewName {
 
 /**
  * Writes an accepted proposal onto the speaker. The judge saw a roster read before the model call, and a merge can land
- * in between, so the write rechecks: it refuses a label merged away or a name held at equal or higher confidence.
- * Null when nothing was written.
+ * in between, so the write rechecks: it refuses a label merged away, a name held at equal or higher confidence, and
+ * any caption name, which a transcript name never replaces. Null when nothing was written.
  */
 export async function setName(db: Queryable, sessionId: string, speakerId: string, input: NewName): Promise<Speaker | null> {
   const { rows } = await db.query<Row>(
-    `update speakers set name = $3, role = $4, name_confidence = $5, name_quote = $6, name_call_id = $7
-     where session_id = $1 and speaker_id = $2 and merged_into is null and (name is null or name_confidence < $5)
+    `update speakers set name = $3, role = $4, name_confidence = $5, name_quote = $6, name_call_id = $7,
+       name_source = 'transcript', name_frame_id = null
+     where session_id = $1 and speaker_id = $2 and merged_into is null and name_source is distinct from 'caption'
+       and (name is null or name_confidence < $5)
      returning ${COLUMNS}`,
     [sessionId, speakerId, input.name, input.role, input.confidence, input.quote, input.callId],
   );
   return rows[0] ? toSpeaker(rows[0]) : null;
 }
 
-/** On a merge the survivor takes the absorbed speaker's name when it is the more confident one. Null when nothing changed. */
+export interface NewCaptionName {
+  name: string;
+  role: string | null;
+  share: number;
+  text: string;
+  frameId: number;
+}
+
+/**
+ * Writes a caption name onto the speaker; name_confidence holds the span's share. A caption name always replaces a
+ * transcript name; between two caption names the higher share wins and equal keeps the current one. Refuses a label
+ * merged away. Null when nothing was written.
+ */
+export async function setCaptionName(db: Queryable, sessionId: string, speakerId: string, input: NewCaptionName): Promise<Speaker | null> {
+  const { rows } = await db.query<Row>(
+    `update speakers set name = $3, role = $4, name_confidence = $5, name_quote = $6, name_call_id = null,
+       name_source = 'caption', name_frame_id = $7
+     where session_id = $1 and speaker_id = $2 and merged_into is null
+       and (name_source is distinct from 'caption' or name_confidence < $5)
+     returning ${COLUMNS}`,
+    [sessionId, speakerId, input.name, input.role, input.share, input.text, input.frameId],
+  );
+  return rows[0] ? toSpeaker(rows[0]) : null;
+}
+
+/**
+ * On a merge the survivor takes the absorbed speaker's name when it is a caption name and the survivor's is not, or
+ * when both come from the same source and the absorbed one is more confident. Null when nothing changed.
+ */
 export async function inheritName(db: Queryable, sessionId: string, from: string, into: string): Promise<Speaker | null> {
   const { rows } = await db.query<Row>(
-    `update speakers s set name = f.name, role = f.role, name_confidence = f.name_confidence, name_quote = f.name_quote, name_call_id = f.name_call_id
+    `update speakers s set name = f.name, role = f.role, name_confidence = f.name_confidence, name_quote = f.name_quote,
+       name_call_id = f.name_call_id, name_source = f.name_source, name_frame_id = f.name_frame_id
      from speakers f
      where s.session_id = $1 and s.speaker_id = $3 and f.session_id = $1 and f.speaker_id = $2
-       and f.name is not null and (s.name is null or f.name_confidence > s.name_confidence)
+       and f.name is not null
+       and (s.name is null
+         or (f.name_source = 'caption' and s.name_source is distinct from 'caption')
+         or (f.name_source is not distinct from s.name_source and f.name_confidence > s.name_confidence))
      returning ${S_COLUMNS}`,
     [sessionId, from, into],
   );

@@ -1,6 +1,6 @@
 # Progress
 
-Phases 1 to 5 and 5b are done (`docs/phases/`); no phase is current.
+Phases 1 to 6 and 5b are done (`docs/phases/`); phase 6 awaits live QA after deploy.
 
 ## Phases
 
@@ -10,6 +10,7 @@ Phases 1 to 5 and 5b are done (`docs/phases/`); no phase is current.
 4. Names and polish: naming, merges, topics, delay slider, status bar. Done 2026-09-29 (walked on a replay).
 5. Replay and deploy: file input, replay, compare page, compose on the box. Done 2026-09-29 (live QA pending).
 5b. Claims explorer: `/claims`, every claim across sessions with topic and speaker overviews. Done 2026-09-29.
+6. Caption names: lower-third captions read from the video become speaker names, outranking transcript names. Built 2026-12-07 (live QA pending).
 
 ## Deployed
 
@@ -87,9 +88,10 @@ Anything found outside the current phase's scope is written here, not built.
   controls; naming defaults to `sonnet` for that reason. Revisit if the proxy gains an effort setting for that provider.
 - A name given on weak evidence (addressed mid-answer, 0.75 to 0.80) labels every line and claim of that speaker. Consider a
   higher floor for the "addressed by name" kind of evidence, or showing names under 0.85 with a marker.
-- On-screen speaker names: sample a frame every 2 s beside the audio, read lower-third captions (a vision model on the
-  crop), and give the speaker who dominates the caption's visible span a name proposal with the frame as evidence.
-  Collect frames first and label a few hundred before wiring it into naming.
+- Caption names: the crop region and the OCR text gate are one layout for every channel; a channel with captions
+  elsewhere needs its own `caption_region`. The same caption name on two unmerged speakers (a diarization split) is
+  stored, not merged. Every crop is kept, which is the data for measuring the feature and, later, for replacing the
+  vision model; a labelling view would turn it into ground truth.
 - Topics are free text from the model; near-duplicates (`polls`, `polling`, `politics`, `us politics`) split the
   explorer's topic counts. An alias table or a fixed vocabulary would merge them.
 - A fast replay runs its claim and naming calls behind the audio, so a run sees the speaker names, merges and diarization relabels from past its `upTo` that a live run would only have got later. Minor for comparisons; note it when a replay's speakers disagree with its claims (see the phase 5 note).

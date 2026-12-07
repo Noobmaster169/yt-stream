@@ -37,3 +37,17 @@ test("an older backend's snapshot, speaker detail and call detail still parse, w
   expect(parsed.speakers[0]).toMatchObject({ name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null });
   expect(SpeakerDetail.parse({ speaker: oldSpeaker, windows: [] }).proposals).toEqual([]);
 });
+
+test("a speaker detail without caption_spans and a speaker without name_source still parse; a span carries its shares", () => {
+  const oldSpeaker = { speaker_id: "S1", first_seen_t: 0, last_seen_t: 1, talk_s: 1, merged_into: null };
+  const old = SpeakerDetail.parse({ speaker: oldSpeaker, windows: [], proposals: [] });
+  expect(old.caption_spans).toEqual([]);
+  expect(old.speaker).toMatchObject({ name_source: null, name_frame_id: null });
+  const span = {
+    id: 3, session_id: "s", name: "Jane Doe", title: "CEO", text: "JANE DOE CEO", t0: 10, t1: 18, first_frame_id: 42,
+    shares: { S1: 0.8, S2: 0.2 }, speaker_id: "S1", status: "accepted", reason: null, created_at: "2026-12-07T00:00:00.000Z",
+  };
+  const parsed = SpeakerDetail.parse({ speaker: { ...oldSpeaker, name: "Jane Doe", name_source: "caption", name_frame_id: 42 }, windows: [], proposals: [], caption_spans: [span] });
+  expect(parsed.speaker.name_source).toBe("caption");
+  expect(parsed.caption_spans[0]?.shares).toEqual({ S1: 0.8, S2: 0.2 });
+});

@@ -60,6 +60,11 @@ export async function replaySession(id: string, body: { config?: Record<string, 
   return parseAs(Session, response, "POST /sessions/:id/replay");
 }
 
+/** One caption crop, unread: the route handler streams the jpeg to the browser. */
+export function captionFrame(id: string, frameId: number): Promise<Response> {
+  return request(`/sessions/${encodeURIComponent(id)}/caption-frames/${frameId}`);
+}
+
 /** The SSE stream, unread: the route handler hands the body to the browser. */
 export function streamEvents(id: string, after: number | null, signal: AbortSignal): Promise<Response> {
   const query = after === null ? "" : `?after=${after}`;

@@ -4,7 +4,7 @@ import type { LlmCall } from "../contracts";
 import type { Queryable } from "../db";
 import { childLogger } from "../lib/logger";
 import * as calls from "../repositories/calls";
-import { type LlmClient, type LlmResponse, toOutputSchema } from "./llm-client";
+import { type LlmClient, type LlmRequest, type LlmResponse, toOutputSchema } from "./llm-client";
 import type { Prompt } from "./prompts/registry";
 
 const log = childLogger({ module: "structured" });
@@ -38,8 +38,15 @@ function parseAnswer(text: string): unknown {
 
 const describe = (error: z.ZodError): string => error.issues.map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("; ");
 
-/** One model call against a schema, for any step. Every attempt is a row in llm_calls, ok or not; a model failure answers data null and never throws. */
-export async function callStructured<T>(deps: StructuredDeps, schema: z.ZodType<T>, window: { t0: number; t1: number }, input: string): Promise<StructuredResult<T>> {
+/** One model call against a schema, for any step. Every attempt is a row in llm_calls, ok or not; a model failure answers data null and never throws.
+ * Images go with every attempt; the stored input is the text alone. */
+export async function callStructured<T>(
+  deps: StructuredDeps,
+  schema: z.ZodType<T>,
+  window: { t0: number; t1: number },
+  input: string,
+  images?: LlmRequest["images"],
+): Promise<StructuredResult<T>> {
   const { db, llm, sessionId, prompt } = deps;
   const outputSchema = toOutputSchema(schema);
   const system = prompt.text.replace("{{schema}}", JSON.stringify(outputSchema, null, 2));
@@ -49,7 +56,7 @@ export async function callStructured<T>(deps: StructuredDeps, schema: z.ZodType<
     const started = Date.now();
     let response: LlmResponse;
     try {
-      response = await llm.complete({ model: prompt.model, system, user, maxTokens: prompt.maxTokens, outputSchema });
+      response = await llm.complete({ model: prompt.model, system, user, maxTokens: prompt.maxTokens, outputSchema, ...(images?.length ? { images } : {}) });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log.warn({ sessionId, step: prompt.step, attempt, err: message }, "model call failed");

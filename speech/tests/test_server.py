@@ -123,11 +123,11 @@ def test_build_source_passes_start_and_speed(tmp_path):
     from speech.events import StartMessage
     from speech.server import build_source
 
-    youtube = build_source(StartMessage(session_id="s", url="https://y/v", start_at=12.0, max_speed=3.0), tmp_path)
+    youtube, _ = build_source(StartMessage(session_id="s", url="https://y/v", start_at=12.0, max_speed=3.0), tmp_path)
     assert youtube._start_s == 12.0 and youtube._max_speed == 3.0
     (tmp_path / "r").mkdir()
     (tmp_path / "r" / "audio.raw").write_bytes(b"")
-    replay = build_source(StartMessage(session_id="s", replay_of="r", start_at=5.0), tmp_path)
+    replay, _ = build_source(StartMessage(session_id="s", replay_of="r", start_at=5.0), tmp_path)
     assert replay.first_t == 5.0
 
 
@@ -284,3 +284,16 @@ def test_an_old_registry_is_ignored_by_a_start_at_zero(tmp_path: Path):
         assert [e.speaker_id for e in events if e.type == "speaker.new"] == ["S1"]
         events = _run_leg(client, session_id="old", speaker_floor=2)
         assert [e.speaker_id for e in events if e.type == "speaker.new"] == ["S3"]
+
+
+def test_a_replay_of_a_session_without_frames_has_no_caption_feed(tmp_path: Path):
+    from speech.events import StartMessage
+    from speech.server import build_source
+
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old" / "audio.raw").write_bytes(b"")
+    _, feed = build_source(StartMessage(session_id="r3", replay_of="old"), tmp_path)
+    assert feed is None
+    (tmp_path / "old" / "frames.jsonl").write_text("")
+    _, feed = build_source(StartMessage(session_id="r4", replay_of="old"), tmp_path)
+    assert feed is not None and feed.take(1e9) == []

@@ -85,3 +85,13 @@ test("toOutputSchema is plain JSON Schema without the dialect marker", () => {
   expect(schema).not.toHaveProperty("$schema");
   expect(schema).toMatchObject({ type: "object", properties: { claims: { type: "array" } }, required: ["claims"] });
 });
+
+test("a request with an image sends the image block before the text", async () => {
+  const { url, server, received } = await proxy([ok("{}")]);
+  running = server;
+  await proxyLlmClient({ baseUrl: url, sleep: noSleep }).complete({ model: "haiku", system: "s", user: "usr", images: [{ mediaType: "image/jpeg", data: "AAAA" }] });
+  expect((received[0] as { body: { messages: unknown[] } }).body.messages[0]).toEqual({
+    role: "user",
+    content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" } }, { type: "text", text: "usr" }],
+  });
+});

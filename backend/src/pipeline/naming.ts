@@ -57,6 +57,8 @@ export function selectNameWindow(lines: Line[], speakers: Speaker[], cfg: NameWi
   const rows = new Map(speakers.map((s) => [s.speaker_id, s]));
   const candidates = present.filter((id) => {
     const row = rows.get(id);
+    // A caption name's confidence is a speech share, not a transcript confidence: never weighed against the floor.
+    if (row?.name && row.name_source === "caption") return false;
     return !row?.name || (row.name_confidence ?? 0) < cfg.name_floor;
   });
   if (candidates.length === 0) return null;
@@ -70,6 +72,7 @@ export function renderNameWindow(window: NameWindow, speakers: Speaker[]): strin
     const row = rows.get(id);
     if (!row?.name) return `${id}: (unnamed)`;
     const role = row.role ? `, ${row.role}` : "";
+    if (row.name_source === "caption") return `${id}: ${row.name}${role} (from caption)`;
     return `${id}: ${row.name}${role} (confidence ${(row.name_confidence ?? 0).toFixed(2)})`;
   });
   return `## speakers\n${roster.join("\n")}\n\n## transcript\n${window.lines.map((l) => renderLine(l)).join("\n")}`;
@@ -104,15 +107,18 @@ function mentionsName(quote: string, name: string): boolean {
 
 /**
  * The evidence check for names. The quote may sit on anyone's line, since a host introduces a guest, but it must be in the
- * window word for word, the named speaker must speak there, the model must be sure enough, the quote must say the name, and a name already held must be weaker.
+ * window word for word, the named speaker must speak there and hold no caption name, the model must be sure enough, the quote must say the name, and a name already held must be weaker.
  */
 export function judgeProposals(proposals: Proposal[], window: NameWindow, speakers: Speaker[], floor: number): Judged[] {
   const held = new Map(speakers.map((s) => [s.speaker_id, s.name === null ? null : (s.name_confidence ?? 0)]));
+  const captioned = new Set(speakers.filter((s) => s.name !== null && s.name_source === "caption").map((s) => s.speaker_id));
   return proposals.map((p) => {
     const quoteVerified = locateQuote(window.lines, p.quote) !== null;
     const base = { speakerId: p.speaker_id, name: p.name, role: p.role, confidence: p.confidence, quote: p.quote, quoteVerified };
     const reject = (reason: string): Judged => ({ ...base, status: "rejected", reason });
     if (!window.present.includes(p.speaker_id)) return reject(`${p.speaker_id} does not speak in the window`);
+    // A transcript name never replaces a caption name.
+    if (captioned.has(p.speaker_id)) return reject(`${p.speaker_id} has a caption name`);
     if (!quoteVerified) return reject("quote not in the window");
     if (p.confidence < floor) return reject(`confidence ${p.confidence.toFixed(2)} is below the floor ${floor.toFixed(2)}`);
     if (!mentionsName(p.quote, p.name)) return reject("quote does not contain the name");

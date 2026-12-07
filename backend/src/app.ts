@@ -7,6 +7,7 @@ import { RetryableError, TerminalError, UpstreamError } from "./lib/errors";
 import { childLogger } from "./lib/logger";
 import type { Hub } from "./realtime/hub";
 import { callsRouter } from "./routes/calls.routes";
+import { captionsRouter } from "./routes/captions.routes";
 import { claimSearchRouter } from "./routes/claim-search.routes";
 import { claimsRouter } from "./routes/claims.routes";
 import { eventsRouter } from "./routes/events.routes";
@@ -40,6 +41,7 @@ export function createApp(deps: AppDeps): express.Express {
   app.use("/sessions", sessionsRouter(deps));
   app.use("/sessions", eventsRouter(deps));
   app.use("/sessions", speakersRouter(deps));
+  app.use("/sessions", captionsRouter(deps));
   app.use("/sessions", claimsRouter(deps));
   app.use("/sessions", topicsRouter(deps));
   app.use("/calls", callsRouter(deps));

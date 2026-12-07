@@ -21,6 +21,8 @@ export interface LlmRequest {
   maxTokens?: number;
   /** JSON Schema the answer must match, enforced by the provider: with it the text that comes back is that object. */
   outputSchema?: Record<string, unknown>;
+  /** Base64 images shown to the model before the user text. */
+  images?: { mediaType: "image/jpeg"; data: string }[];
 }
 
 export interface LlmResponse {
@@ -68,11 +70,17 @@ export function proxyLlmClient(options: ProxyClientOptions = {}): LlmClient {
 
   async function once(request: LlmRequest): Promise<LlmResponse> {
     const started = Date.now();
+    const content = request.images?.length
+      ? [
+          ...request.images.map((image) => ({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } })),
+          { type: "text", text: request.user },
+        ]
+      : request.user;
     const body = {
       model: request.model,
       max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
       system: request.system,
-      messages: [{ role: "user", content: request.user }],
+      messages: [{ role: "user", content }],
       ...(request.outputSchema ? { output_config: { format: { type: "json_schema", schema: request.outputSchema } } } : {}),
     };
     let response: Response;

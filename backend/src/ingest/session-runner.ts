@@ -6,6 +6,7 @@ import type { Hub } from "../realtime/hub";
 import * as events from "../repositories/events";
 import * as segments from "../repositories/segments";
 import * as sessions from "../repositories/sessions";
+import type { Captioner, CaptionerFactory } from "./captioner";
 import type { Loop, LoopFactory } from "./loop";
 import { createSpeakerTracker, type SpeakerTracker } from "./speaker-tracker";
 import type { SpeechConnector, SpeechLink } from "./speech-client";
@@ -19,9 +20,16 @@ export interface SessionRunner {
 }
 
 /** Persist first, publish second: what the browser sees is always already stored. */
-export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: SpeechConnector; loops?: LoopFactory[] }): SessionRunner {
+export function createSessionRunner(deps: {
+  db: Queryable;
+  hub: Hub;
+  connect: SpeechConnector;
+  loops?: LoopFactory[];
+  captioners?: CaptionerFactory;
+}): SessionRunner {
   const { db, hub, connect } = deps;
   const factories = deps.loops ?? [];
+  const captioners = new Map<string, Captioner>();
   const links = new Map<string, SpeechLink>();
   const seqs = new Map<string, number>();
   const pending = new Map<string, Promise<Session>>();
@@ -34,6 +42,12 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
   const release = (sessionId: string, opts: { cancel?: boolean } = {}): boolean => {
     seqs.delete(sessionId);
     trackers.delete(sessionId);
+    const captioner = captioners.get(sessionId);
+    captioners.delete(sessionId);
+    // Detached like the loops: the spans still open are judged with the labels in force now.
+    captioner
+      ?.finish({ cancel: opts.cancel })
+      .catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "final caption pass failed"));
     const own = loops.get(sessionId) ?? [];
     loops.delete(sessionId);
     for (const loop of own) {
@@ -56,7 +70,9 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
     }
     const seq = (seqs.get(sessionId) ?? 0) + 1;
     seqs.set(sessionId, seq);
-    await events.append(db, sessionId, seq, event.type, event);
+    // A caption frame's bytes are stored once, in caption_frames; the event log keeps the rest.
+    const logged = event.type === "caption.frame" ? { type: event.type, t: event.t, ocr_text: event.ocr_text } : event;
+    await events.append(db, sessionId, seq, event.type, logged);
     switch (event.type) {
       case "session.started": {
         publishSession(await sessions.markStarted(db, sessionId, { startedAt: event.started_at, models: event.models }));
@@ -76,6 +92,10 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
       }
       case "diar.turns":
         await trackers.get(sessionId)?.onTurns(event);
+        captioners.get(sessionId)?.onWindow();
+        return;
+      case "caption.frame":
+        captioners.get(sessionId)?.onFrame(event);
         return;
       case "speaker.new":
         await trackers.get(sessionId)?.onNew(event);
@@ -118,8 +138,10 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
     };
     // Built before the socket opens: a bad config or a missing prompt version fails the start with nothing to clean up.
     let own: Loop[];
+    let captioner: Captioner | null;
     try {
       own = factories.map((factory) => factory({ db, hub, sessionId, config: session.config })).filter((loop): loop is Loop => loop !== null);
+      captioner = deps.captioners?.({ db, hub, sessionId, config: session.config }) ?? null;
     } catch (error) {
       publishSession(await sessions.setStatus(db, sessionId, "degraded"));
       throw error;
@@ -134,6 +156,7 @@ export function createSessionRunner(deps: { db: Queryable; hub: Hub; connect: Sp
       });
       links.set(sessionId, link);
       if (own.length > 0) loops.set(sessionId, own);
+      if (captioner) captioners.set(sessionId, captioner);
     } catch (error) {
       seqs.delete(sessionId);
       trackers.delete(sessionId);
