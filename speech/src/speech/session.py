@@ -1,5 +1,6 @@
 """The loop: frames in, chunks cut, chunks transcribed, events out. Pure apart from the injected clock."""
 
+import logging
 import threading
 import time
 from datetime import datetime, timezone
@@ -16,6 +17,12 @@ from speech.diarizer import Diarizer
 from speech.events import Event, Health, SessionEnded, SessionStarted, StartMessage
 from speech.recorder import Recorder
 from speech.source import Source
+
+log = logging.getLogger(__name__)
+
+# How long the end of a session waits for crops still being read. A recording's backlog on the CPU can take minutes;
+# a reader that hangs must not hold session.ended for ever.
+CAPTION_FINISH_TIMEOUT_S = 600.0
 
 
 def run_session(
@@ -103,7 +110,8 @@ def run_session(
                 yield record(event)
         if captions is not None and not stopped:
             # The video can run ahead of what has been read; a recording's last captions are still worth having.
-            captions.finish()
+            if not captions.finish(timeout=CAPTION_FINISH_TIMEOUT_S):
+                log.warning("caption reader still busy after %.0f s; ending without its last crops", CAPTION_FINISH_TIMEOUT_S)
         yield from caption_frames(float("inf") if not stopped else clock.t)
         yield record(SessionEnded(reason="stopped" if stopped else "source_ended"))
     except Exception as error:

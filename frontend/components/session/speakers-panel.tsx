@@ -53,7 +53,7 @@ export function SpeakersPanel({ state, onOpenCall }: { state: SessionState; onOp
                     </span>
                     <span className="flex min-w-0 gap-2 pl-[3.25rem] text-xs text-ink-faint">
                       {speaker.role && <span className="min-w-0 truncate text-ink-dim">{speaker.role}</span>}
-                      {speaker.name_confidence !== null && <span className="tabular-nums">{speaker.name_confidence.toFixed(2)}</span>}
+                      {speaker.name_confidence !== null && speaker.name_source !== "caption" && <span className="tabular-nums">{speaker.name_confidence.toFixed(2)}</span>}
                       {merged.length > 0 && <span>+{merged.join(" +")}</span>}
                       <span className="ml-auto">since {formatT(speaker.first_seen_t)}</span>
                     </span>

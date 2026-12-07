@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Protocol
 
 import numpy as np
-from PIL import Image
 
 from speech.events import CaptionFrame, Region
 
@@ -98,6 +97,9 @@ def mask(rgb: np.ndarray, region: Region, masks: list[Region]) -> np.ndarray:
 
 
 def encode_jpeg(rgb: np.ndarray, quality: int = 80) -> bytes:
+    # Imported here: the server imports this module, and an env without Pillow must still start (captions off).
+    from PIL import Image
+
     buf = io.BytesIO()
     Image.fromarray(rgb).save(buf, format="JPEG", quality=quality)
     return buf.getvalue()
@@ -127,8 +129,8 @@ class CaptionGate:
 class CaptionFeed(Protocol):
     def take(self, upto_t: float) -> list[CaptionFrame]: ...
 
-    def finish(self) -> None:
-        """The source has ended: hand on what is still being read before the session ends."""
+    def finish(self, timeout: float | None = None) -> bool:
+        """The source has ended: hand on what is still being read before the session ends. False when it timed out."""
         ...
 
 
@@ -186,10 +188,10 @@ class LiveCaptionFeed:
             self._ready = [f for f in self._ready if f.t > upto_t]
         return out
 
-    def finish(self, timeout: float | None = None) -> None:
-        """Waits until every crop pushed so far is read."""
+    def finish(self, timeout: float | None = None) -> bool:
+        """Waits until every crop pushed so far is read; False when the timeout ran out first."""
         with self._lock:
-            self._lock.wait_for(lambda: (not self._queue and not self._busy) or self._closed, timeout=timeout)
+            return self._lock.wait_for(lambda: (not self._queue and not self._busy) or self._closed, timeout=timeout)
 
     def close(self) -> None:
         with self._lock:
@@ -245,8 +247,8 @@ class ReplayCaptionFeed:
                 continue
         self._rows.sort(key=lambda r: r["t"])
 
-    def finish(self) -> None:
-        pass
+    def finish(self, timeout: float | None = None) -> bool:
+        return True
 
     def take(self, upto_t: float) -> list[CaptionFrame]:
         out: list[CaptionFrame] = []

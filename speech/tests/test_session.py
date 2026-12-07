@@ -206,8 +206,8 @@ class OneFrameFeed:
     def __init__(self, frame) -> None:
         self.frame = frame
 
-    def finish(self):
-        pass
+    def finish(self, timeout=None):
+        return True
 
     def take(self, upto_t: float):
         if self.frame is None or self.frame.t > upto_t:
