@@ -179,3 +179,18 @@ def test_pictures_from_a_read_again_from_the_top_are_handed_on_once():
     list(source.frames())
     assert seen == [0.0, 1.0, 2.0, 3.0, 4.0]
 
+
+
+class BrokenVideo:
+    def read(self, n):
+        raise OSError("video pipe broke")
+
+    def close(self):
+        pass
+
+
+def test_a_video_read_that_breaks_leaves_the_audio_running():
+    broken = FakeProc(FRAME * 4)
+    broken.video = BrokenVideo()
+    source, _ = youtube([RECORDING], video=SPEC, on_picture=lambda t, rgb: None, recording=[broken])
+    assert len(list(source.frames())) == 4

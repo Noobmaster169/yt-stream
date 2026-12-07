@@ -21,25 +21,31 @@ from speech.source import FileSource, Source, SourceError, VideoSpec, YoutubeSou
 log = logging.getLogger(__name__)
 
 
-def live_captions(start: StartMessage, reader_factory: Callable[[], TextReader]) -> LiveCaptionFeed | None:
-    """A text reader that will not load leaves captions off; the session still runs on its audio."""
+# One reader for the process, like the transcriber: its models load once, on the first crop of the first session.
+_shared_reader: RapidReader | None = None
+
+
+def shared_reader() -> TextReader:
+    global _shared_reader
+    if _shared_reader is None:
+        _shared_reader = RapidReader()
+    return _shared_reader
+
+
+def live_captions(start: StartMessage, reader_factory: Callable[[], TextReader]) -> LiveCaptionFeed:
+    """A reader that fails to load turns the feed off after a few crops; the session still runs on its audio."""
     config = start.config
-    try:
-        reader = reader_factory()
-    except Exception as error:
-        log.warning("caption reader did not load, captions off: %s", error)
-        return None
-    return LiveCaptionFeed(CaptionGate(reader, config.caption_change), config.caption_region, config.caption_masks)
+    return LiveCaptionFeed(CaptionGate(reader_factory(), config.caption_change), config.caption_region, config.caption_masks)
 
 
 def build_source(
-    start: StartMessage, data_root: Path, reader_factory: Callable[[], TextReader] = RapidReader
+    start: StartMessage, data_root: Path, reader_factory: Callable[[], TextReader] = shared_reader
 ) -> tuple[Source, CaptionFeed | None]:
     config = start.config
     if start.url is not None:
-        feed = live_captions(start, reader_factory) if config.captions else None
-        if feed is None:
+        if not config.captions:
             return YoutubeSource(start.url), None
+        feed = live_captions(start, reader_factory)
         video = VideoSpec.for_region(config.caption_every_s, config.caption_region)
         return YoutubeSource(start.url, video=video, on_picture=feed.push), feed
     if start.replay_of is not None:
@@ -101,12 +107,20 @@ def create_app(
         except ValidationError as error:
             await refuse(ws, describe(error.errors()[0]))
             return
+        captions = None
         try:
             source, captions = build_source(start, data_root)
             recorder = Recorder(data_root, start.session_id)
         except Exception as error:  # an unwritable data root must still answer with an event
+            if isinstance(captions, LiveCaptionFeed):
+                captions.close()
             await refuse(ws, str(error))
             return
+
+        def close_captions() -> None:
+            # A stop must not wait for crops still queued to be read.
+            if isinstance(captions, LiveCaptionFeed):
+                captions.close()
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
@@ -121,8 +135,7 @@ def create_app(
             except Exception as error:  # a model that fails to load is reported, never silent
                 loop.call_soon_threadsafe(queue.put_nowait, SessionEnded(reason="error", message=str(error)))
             finally:
-                if isinstance(captions, LiveCaptionFeed):
-                    captions.close()
+                close_captions()
                 recorder.close()
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
@@ -135,6 +148,7 @@ def create_app(
             except WebSocketDisconnect:
                 stop.set()
                 source.stop()
+                close_captions()
 
         watcher = asyncio.create_task(watch_close())
         try:
@@ -144,6 +158,7 @@ def create_app(
             # Whatever ended the loop (disconnect, shutdown, a failed send), nobody is listening any more.
             stop.set()
             source.stop()
+            close_captions()
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
             try:

@@ -48,6 +48,8 @@ YTDLP = ["yt-dlp", "--no-playlist", "--no-warnings", "--remote-components", "ejs
 # to stdout, so audio and video are read apart; both start at the stream's first second, so frame n * every_s and the
 # audio's sample count are on the same clock.
 VIDEO_FORMAT = "bv*[height<=720]/bv*"
+# A recording's video read that hands on no picture for this long after its audio ended is given up.
+VIDEO_STALL_S = 60.0
 PCM_OUT = ["-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-acodec", "pcm_s16le", "-f", "s16le", "-"]
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
 
@@ -143,10 +145,16 @@ class Pipeline:
         self._clean()
 
     def end_video(self) -> None:
-        """The audio read is over, so its video read is too; its thread then sees the stream end."""
-        if self._video is not None:
+        """The audio read is over, so its video read is too; its thread then sees the stream end. Safe to repeat."""
+        if self._video is None:
+            return
+        try:
             self._video.kill()
             self._video.wait(timeout=5)
+        except Exception as error:  # a video process that will not die must not keep the audio from moving on
+            log.warning("video read did not end cleanly: %s", error)
+        finally:
+            self._video._clean()
 
 
 def ytdlp_pipe(url: str, live: bool, video: VideoSpec | None = None) -> Pipeline:
@@ -253,11 +261,14 @@ class YoutubeSource:
         self._on_picture = on_picture
         # Every read starts at the top; a picture at or before this one was already handed on.
         self._last_picture_t = -1.0
+        # When the last picture came, by the wall clock: a recording's video read that stops making progress is ended.
+        self._last_picture_at = 0.0
 
     def describe(self) -> dict[str, str]:
         return {"url": self.url}
 
     def _picture(self, t: float, rgb: np.ndarray) -> None:
+        self._last_picture_at = time.monotonic()
         if t <= self._last_picture_t or self._on_picture is None:
             return
         self._last_picture_t = t
@@ -284,6 +295,18 @@ class YoutubeSource:
 
     def stop(self) -> None:
         self._stopped = True
+
+    def _finish_video(self, proc, watcher: threading.Thread, keep: bool) -> None:
+        """
+        Ends the read's video. A recording read to its end lets its video catch up first (it can run behind while crops
+        are read), as long as pictures keep coming; a live read's video ends with its audio, which reconnects.
+        """
+        if keep:
+            self._last_picture_at = time.monotonic()
+            while watcher.is_alive() and not self._stopped and time.monotonic() - self._last_picture_at < VIDEO_STALL_S:
+                watcher.join(timeout=0.5)
+        proc.end_video()
+        watcher.join(timeout=10)
 
     def frames(self) -> Iterator[bytes]:
         delivered = 0
@@ -327,14 +350,7 @@ class YoutubeSource:
             finally:
                 code = _exit_code(proc) if finished else _end(proc)
                 if watcher is not None:
-                    # At a clean end the video read finishes its own stream (it may still be catching up); otherwise
-                    # it ends with the audio.
-                    if not (finished and code == 0):
-                        proc.end_video()
-                    while watcher.is_alive():
-                        watcher.join(timeout=0.5)
-                        if self._stopped:
-                            proc.end_video()
+                    self._finish_video(proc, watcher, keep=finished and code == 0 and not info.live)
             if not info.live:
                 short = info.duration_s is not None and delivered * FRAME_S < info.duration_s - END_SLACK_S
                 # Read to its end, or read again and found nothing new: the recording is over. Anything else was cut off.

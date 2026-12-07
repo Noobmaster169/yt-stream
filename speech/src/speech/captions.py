@@ -47,7 +47,15 @@ class RapidReader:
     """
 
     def __init__(self, gpu: bool = True) -> None:
+        # The models load on the first read, on the reader's own thread: never on the server's event loop.
+        self._gpu = gpu
+        self._ocr = None
+        self._lock = threading.Lock()
+
+    def _load(self):
         import onnxruntime  # heavy; only loaded when captions run
+
+        gpu = self._gpu
 
         cuda = gpu and "CUDAExecutionProvider" in onnxruntime.get_available_providers()
         if cuda:
@@ -61,10 +69,14 @@ class RapidReader:
                 cuda = False
         from rapidocr_onnxruntime import RapidOCR
 
-        self._ocr = RapidOCR(det_use_cuda=cuda, cls_use_cuda=cuda, rec_use_cuda=cuda)
+        ocr = RapidOCR(det_use_cuda=cuda, cls_use_cuda=cuda, rec_use_cuda=cuda)
         log.info("caption reader on the %s", "GPU" if cuda else "CPU")
+        return ocr
 
     def read(self, rgb: np.ndarray) -> str:
+        with self._lock:
+            if self._ocr is None:
+                self._ocr = self._load()
         # RapidOCR follows OpenCV and expects BGR.
         result, _ = self._ocr(np.ascontiguousarray(rgb[..., ::-1]), use_cls=False)
         return " ".join(text for _, text, score in result or [] if float(score) >= MIN_SCORE)
@@ -124,6 +136,9 @@ def _frame(t: float, text: str, jpeg: bytes) -> CaptionFrame:
     return CaptionFrame(t=t, ocr_text=text, jpeg_b64=base64.b64encode(jpeg).decode("ascii"))
 
 
+# Crops in a row that fail to read before the feed gives up.
+MAX_FAILURES = 3
+
 # Below this mean difference (0..1, on a small grey copy) a crop is the one already read, so its text is too.
 SAME_PIXELS = 0.008
 
@@ -152,6 +167,7 @@ class LiveCaptionFeed:
         self._busy = False
         self._closed = False
         self._last_thumb: np.ndarray | None = None
+        self._failures = 0
         self._worker = threading.Thread(target=self._run, daemon=True, name="caption-reader")
         self._worker.start()
 
@@ -202,8 +218,14 @@ class LiveCaptionFeed:
                 self._lock.notify_all()
             try:
                 self._read(t, rgb)
+                self._failures = 0
             except Exception as error:  # one unreadable crop must not end captions for the session
+                self._failures += 1
                 log.warning("caption crop at %.1f s not read: %s", t, error)
+                if self._failures >= MAX_FAILURES:
+                    # A reader that cannot load or keeps failing: the session goes on without captions.
+                    log.warning("caption reader failed %d times in a row; captions off for this session", self._failures)
+                    self.close()
             finally:
                 with self._lock:
                     self._busy = False
@@ -215,7 +237,12 @@ class ReplayCaptionFeed:
 
     def __init__(self, directory: Path) -> None:
         self._directory = directory
-        self._rows = [json.loads(line) for line in (directory / "frames.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        self._rows = []
+        for line in (directory / "frames.jsonl").read_text(encoding="utf-8").splitlines():
+            try:
+                self._rows.append(json.loads(line))
+            except json.JSONDecodeError:  # a line cut short when the original session was killed
+                continue
         self._rows.sort(key=lambda r: r["t"])
 
     def finish(self) -> None:
