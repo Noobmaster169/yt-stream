@@ -17,7 +17,7 @@ transcript name: it is the more accurate source of truth. It builds on the propo
 ### Goals
 
 1. The speech service captures video frames from the same download as the audio, on the same clock.
-2. Only crops of the lower third that changed are sent on; each is stored on disk so a replay has it too.
+2. Only crops whose on-screen text changed are sent on; each is stored on disk so a replay has it too.
 3. The backend reads each crop with a vision model (through the proxy), and stores every reading.
 4. A stable person caption becomes a name proposal for the voice that dominates its time on screen, once speaker labels
    have settled.
@@ -26,7 +26,8 @@ transcript name: it is the more accurate source of truth. It builds on the propo
 
 ### Non-goals
 
-- Our own OCR or detector model, face recognition, lip or active-speaker detection.
+- Training our own reader or detector model, face recognition, lip or active-speaker detection. (An off-the-shelf local
+  OCR reader is used, but only to decide when to call the vision model, §3.2.)
 - Panels: a crop that shows more than one person caption yields no name.
 - Per-channel caption layouts. One configurable crop region for every session.
 - A labelling or review screen. Readings are stored; reviewing them is later work.
@@ -52,36 +53,38 @@ transcript name: it is the more accurate source of truth. It builds on the propo
 
 ### 3.1 Video in, same clock
 
-- For a YouTube URL, one yt-dlp process delivers audio and video together, capped at 720p: either a format that
-  already carries both, or a video-only and an audio-only format muxed by that same process into one piped stream
-  (`bv[height<=720]+ba` or similar). Either way it is one download on one clock. Live (`--live-from-start`) may only
-  offer the muxed route; the spike decides. The audio path out of it is
-  unchanged (mono 16 kHz PCM). The same downloaded stream is decoded a second time into frames, one every
-  `caption_every_s` (default 2 s) of stream time. How (one ffmpeg with two outputs, or two decoders on a tee of the
-  download) is the builder's call, as long as frame time `t` is on the same stream clock as the audio.
-- **Spike first, before the rest**, on a real Bloomberg recording and a live stream: the format selection that works for
-  both (combined formats stop at 360p for recordings; muxed avoids that), whether the lower third is readable at what it
-  gives, and the crop region and masks that survive the ticker (§3.2). Stop and report only if no route gives a
-  readable caption, or no region and mask keeps the ticker and clock from defeating change detection.
-- If the video part fails, the session carries on as audio-only: a download with video that fails to start, or fails
-  again on the source's reconnect, is restarted as today's audio-only download for the rest of the session, with one
-  log line. Frames simply stop.
+- For a YouTube URL, one yt-dlp process fetches `bv*[height<=720]+ba/ba` and muxes it to stdout (MPEG-TS); one ffmpeg
+  decodes that stream into the existing audio output and, on a second output, cropped frames, one every
+  `caption_every_s` (default 1 s) of stream time. Frame `n` is at stream time `n * caption_every_s`, on the same clock
+  as the audio, since both come from one read that starts at the stream's beginning.
+- If the video part fails, the session carries on as audio-only: a read with video that delivers no audio is retried
+  as today's audio-only download for the rest of the session, with one log line. Frames simply stop. The `/ba`
+  fallback in the format covers a source with no video at all. Reads at a live edge (a stream without rewind) stay
+  audio-only.
 - Sessions from a local file get no frames in this phase.
 
-### 3.2 Crop, change detection, storage
+**Spike results (2026-12-07, Bloomberg's stream `QB5BNdBFujE` on the box):** YouTube now serves it as HLS only, audio
+and video separate, so muxing is the only route; it runs at about 1.05x real time, the same as today's audio-only
+read. Captions are clearly readable at 720p. Every name caption seen sits between 0.58 and 0.87 of the frame height;
+the scrolling ticker is at 0.88 to 0.97. Name captions are brief (one to five seconds) over moving video, so pixel
+change detection either missed them or fired 36 to 99 times in 160 s. Text change detection with a local OCR reader
+fired 8 times in 160 s and caught every appearance of the caption that was on screen in that stretch.
 
-- Crop region: `caption_region` in `SessionConfig`, fractions of the frame `{ x0, y0, x1, y1 }`, plus
-  `caption_masks`, a list of rectangles inside the region (same fractions of the frame) ignored by change detection,
-  for the scrolling ticker and the clock. The spike sets the defaults from real Bloomberg frames; the region may be
-  narrower than the full bottom third. Still one layout for every session, not per channel. The masks only affect
-  change detection: the crop sent to the model is the whole region.
-- A crop is **sent** when it differs from the last sent crop (a cheap pixel difference on a small greyscale copy, over
-  `caption_diff` threshold) and the next sample matches it (it has held still for one step, which skips wipes and
-  animations). Exact metric and threshold are the builder's call; tune on the spike recording.
-- A sent crop is written as JPEG to `data/<session_id>/frames/<t>.jpg`, plus one line in `frames.jsonl`
-  (`t`, file name, size). The recorder already owns the session directory.
-- Each sent crop becomes an event `caption.frame { t, jpeg_b64 }`. A crop is small (tens of KB), and the backend has no
-  access to the speech host's disk, so the bytes travel in the event.
+### 3.2 Crop, text change, storage
+
+- Crop region: `caption_region` in `SessionConfig`, fractions of the frame `{ x0, y0, x1, y1 }`, default
+  `{ 0, 0.55, 1, 0.875 }` (above the ticker), scaled to 1280 px wide for a 16:9 frame. `caption_masks`, a list of
+  rectangles in the same frame fractions, is blanked before reading (default none). One layout for every session.
+- **Text gate.** A worker thread reads the text in the newest crop with `rapidocr-onnxruntime` (CPU, about 1.2 s a
+  crop on the box); a crop that arrives while it is busy replaces the one waiting, so it never falls behind. Tokens are
+  the runs of `A-Z0-9` of two or more characters in the upper-cased text of lines read with confidence at least 0.6.
+  A crop is **sent** when its tokens' Jaccard similarity to the last sent crop's tokens is below `caption_change`
+  (default 0.5); the first crop is always sent, and a change to no text at all is a change.
+- A sent crop is written as JPEG (quality 80) to `data/<session_id>/frames/<t>.jpg`, plus one line in `frames.jsonl`
+  (`t`, file name, `ocr_text`). The recorder already owns the session directory.
+- Each sent crop becomes an event `caption.frame { t, ocr_text, jpeg_b64 }`. A crop is tens of KB, and the backend has
+  no access to the speech host's disk, so the bytes travel in the event. `events.jsonl` keeps the event without
+  `jpeg_b64`.
 
 ### 3.3 Replay
 
@@ -90,7 +93,7 @@ passes its `t`, so frames and audio stay aligned at any speed. A replay copies t
 records its own `audio.raw`.
 
 Only sent crops are stored, not full frames, so the speech-side settings (`caption_every_s`, `caption_region`,
-`caption_masks`, `caption_diff`) take effect on live sessions only; a replay ignores them and says so in the config
+`caption_masks`, `caption_change`) take effect on live sessions only; a replay ignores them and says so in the config
 help. The backend reads every replayed crop again with the vision model (new calls, new readings), matching the
 replay rule that a replay makes the same model calls a live run would, so a prompt or model change can be compared.
 
@@ -101,8 +104,9 @@ replay rule that a replay makes the same model calls a live run would, so a prom
 New tables (one migration, additive):
 
 - `caption_frames`: `id, session_id, t, image bytea, created_at`. The crop itself, served to the drawer.
-- `caption_readings`: `id, session_id, frame_id, call_id, kind, name, title, text, created_at`. What the model read in
-  that crop. `kind` is `person`, `headline`, `promo`, `other` or `none`.
+- `caption_frames` also keeps the frame's `ocr_text`.
+- `caption_readings`: `id, session_id, frame_id, call_id (null when no call was made), kind, name, title, text,
+  created_at`. What the model read in that crop. `kind` is `person`, `headline`, `promo`, `other` or `none`.
 - `caption_spans`: `id, session_id, name, title, text, t0, t1, first_frame_id, shares jsonb` (speech seconds per
   speaker id in the span, merges resolved), `speaker_id` (the dominant one, null when none), `status`
   (`accepted` | `rejected`), `reason`, `created_at`. Every judged span, accepted or not. Caption proposals live here,
@@ -113,7 +117,8 @@ The `events` table stores the raw `caption.frame` event without `jpeg_b64` (the 
 
 ### 4.2 Reading a crop
 
-On `caption.frame`: store the crop, then call the vision model (alias `haiku`, prompt `caption/v1` in the prompt
+On `caption.frame` with empty `ocr_text`: store the crop and a `none` reading, no model call. Otherwise: store the
+crop, then call the vision model (alias `haiku`, prompt `caption/v1` in the prompt
 registry, image block plus a short instruction, structured output). The answer: `kind`, and for a single person caption
 the `name`, `title` and the caption's full `text`; two or more person captions in one crop is `kind: other`. Every call
 is stored in `llm_calls` like the others; every answer in `caption_readings`. A failed call stores the call with its
@@ -125,7 +130,7 @@ Calls run off the event handler (a queue per session), so a slow vision call nev
 
 - **Caption span.** Consecutive person readings with the same name (case and spacing ignored) form a span from the
   first reading's `t` to the `t` of the first later reading that differs (a different name, a non-person kind, or
-  none). A span with only one reading counts; the hold-still rule in §3.2 already filtered flicker.
+  none). Since a crop is sent only when its text changes, a span usually has one reading; that counts.
 - **Settled.** A span is judged only once diarization has settled it: the backend has received a window whose `t0` is
   past the span's end (about 60 s later). Until then it waits.
 - **Dominance.** Using the speaker labels in force for the span (merges resolved), the speech time of each speaker id
@@ -168,10 +173,10 @@ it yet). The crop is served by an authed `GET /sessions/:id/caption-frames/:fram
 | Key | Default |
 | --- | --- |
 | `captions` | `true` (off means no video download at all) |
-| `caption_every_s` | `2.0` |
-| `caption_region` | set by the spike (starting point `{ x0: 0, y0: 0.67, x1: 1, y1: 1 }`) |
-| `caption_masks` | set by the spike (ticker, clock) |
-| `caption_diff` | builder tunes on the spike recording |
+| `caption_every_s` | `1.0` |
+| `caption_region` | `{ x0: 0, y0: 0.55, x1: 1, y1: 0.875 }` |
+| `caption_masks` | `[]` |
+| `caption_change` | `0.5` |
 | `caption_share` | `0.7` |
 | `caption_min_speech_s` | `3.0` |
 
@@ -187,7 +192,5 @@ it yet). The crop is served by an authed `GET /sessions/:id/caption-frames/:fram
 ## 8. Left to the builder
 
 - The yt-dlp format selection and the ffmpeg arrangement for two outputs, given the spike result.
-- The change-detection metric and its default threshold.
-- JPEG quality and crop resize (keep text readable; tens of KB).
 - The exact wording of `caption/v1`, within §4.2.
 - How the backend knows a span has settled (from the tracker's timeline or stored windows).
