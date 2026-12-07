@@ -65,6 +65,8 @@ export const Speaker = z.object({
   name_confidence: z.number().nullable().default(null),
   name_quote: z.string().nullable().default(null),
   name_call_id: z.number().nullable().default(null),
+  name_source: z.enum(["transcript", "caption"]).nullable().default(null),
+  name_frame_id: z.number().nullable().default(null),
 });
 export type Speaker = z.infer<typeof Speaker>;
 
@@ -90,7 +92,26 @@ export type NameProposal = z.infer<typeof NameProposal>;
 export const WindowRecord = z.object({ id: z.number(), t0: z.number(), t1: z.number(), gpu_ms: z.number(), matches: z.array(Match) });
 export type WindowRecord = z.infer<typeof WindowRecord>;
 
-export const SpeakerDetail = z.object({ speaker: Speaker, windows: z.array(WindowRecord), proposals: z.array(NameProposal).default([]) });
+// A name read on screen, each speaker's share of the speech under it, and the verdict.
+export const CaptionSpan = z.object({
+  id: z.number(),
+  session_id: z.string(),
+  name: z.string(),
+  title: z.string().nullable(),
+  text: z.string(),
+  t0: z.number(), t1: z.number(), first_frame_id: z.number(),
+  shares: z.record(z.string(), z.number()),
+  speaker_id: z.string().nullable(), status: ProposalStatus, reason: z.string().nullable(),
+  created_at: z.string(),
+});
+export type CaptionSpan = z.infer<typeof CaptionSpan>;
+
+export const SpeakerDetail = z.object({
+  speaker: Speaker,
+  windows: z.array(WindowRecord),
+  proposals: z.array(NameProposal).default([]),
+  caption_spans: z.array(CaptionSpan).default([]),
+});
 export type SpeakerDetail = z.infer<typeof SpeakerDetail>;
 
 export const TurnsUpdate = z.object({ window: DiarWindow, turns: z.array(Turn) });

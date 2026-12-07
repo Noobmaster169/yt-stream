@@ -58,7 +58,7 @@ import { activeSpeakers, resolveSpeaker, speakerResolver, speakersHeading } from
 
 const spk = (speaker_id: string, first_seen_t: number, merged_into: string | null = null): Speaker => ({
   speaker_id, first_seen_t, last_seen_t: first_seen_t, talk_s: 0, merged_into,
-  name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null,
+  name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null, name_source: null, name_frame_id: null,
 });
 
 test("speaker events upsert by id and keep first-seen order", () => {
