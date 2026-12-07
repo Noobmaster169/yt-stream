@@ -1,11 +1,20 @@
 """Where audio comes from: a YouTube URL (a recording or a live stream), or a file. Both yield s16le frames."""
 
+import logging
+import shutil
 import subprocess
+import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from typing import BinaryIO, Callable, Iterator, Protocol
 
+import numpy as np
+
 from speech.clock import FRAME_SAMPLES, SAMPLE_RATE
+from speech.events import Region
+
+log = logging.getLogger(__name__)
 
 FRAME_BYTES = FRAME_SAMPLES * 2
 FRAME_S = FRAME_SAMPLES / SAMPLE_RATE
@@ -35,6 +44,10 @@ def read_frames(stream: BinaryIO) -> Iterator[bytes]:
 
 # --remote-components: yt-dlp's JS-challenge solver; without it YouTube hides some formats.
 YTDLP = ["yt-dlp", "--no-playlist", "--no-warnings", "--remote-components", "ejs:github", "-f", "bestaudio/best"]
+# Video for captions: a second read of the same URL, video only, up to 720p. yt-dlp cannot mux a live-from-start read
+# to stdout, so audio and video are read apart; both start at the stream's first second, so frame n * every_s and the
+# audio's sample count are on the same clock.
+VIDEO_FORMAT = "bv*[height<=720]/bv*"
 PCM_OUT = ["-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-acodec", "pcm_s16le", "-f", "s16le", "-"]
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
 
@@ -79,24 +92,64 @@ def ffmpeg_pcm(input_url: str) -> subprocess.Popen:
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 
+@dataclass(frozen=True)
+class VideoSpec:
+    """Frames of the caption region, one every `every_s` of stream time, as rgb24 of `width` x `height`."""
+
+    every_s: float
+    region: Region
+    width: int
+    height: int
+
+    @staticmethod
+    def for_region(every_s: float, region: Region) -> "VideoSpec":
+        # The frame is scaled to 1280x720 first, so the crop has the same pixel size for every source.
+        even = lambda v: max(2, int(round(v / 2)) * 2)  # noqa: E731
+        return VideoSpec(every_s, region, even(1280 * (region.x1 - region.x0)), even(720 * (region.y1 - region.y0)))
+
+    def filter(self) -> str:
+        x, y = int(round(1280 * self.region.x0)), int(round(720 * self.region.y0))
+        x, y = min(x, 1280 - self.width), min(y, 720 - self.height)
+        return f"fps=1/{self.every_s},scale=1280:720,crop={self.width}:{self.height}:{x}:{y}"
+
+
 class Pipeline:
     """yt-dlp feeding ffmpeg, behind the three things a source needs from a process."""
 
-    def __init__(self, first: subprocess.Popen, last: subprocess.Popen) -> None:
+    def __init__(self, first: subprocess.Popen, last: subprocess.Popen, video: "Pipeline | None" = None, scratch: str | None = None) -> None:
         self._first = first
         self._last = last
+        # yt-dlp's fragment files for this read; removed once the read is over.
+        self._scratch = scratch
         self.stdout = last.stdout
+        # The video read beside it, for caption frames: its stdout is rgb24 frames. It never decides how the audio ends.
+        self._video = video
+        self.video = video.stdout if video is not None else None
 
     def wait(self, timeout: float | None = None) -> int:
         # The decoder exits cleanly whenever its input ends, so a download that died shows only in the downloader's code.
-        return self._last.wait(timeout=timeout) or self._first.wait(timeout=timeout)
+        code = self._last.wait(timeout=timeout) or self._first.wait(timeout=timeout)
+        self._clean()
+        return code
+
+    def _clean(self) -> None:
+        if self._scratch is not None:
+            shutil.rmtree(self._scratch, ignore_errors=True)
 
     def kill(self) -> None:
         self._first.kill()
         self._last.kill()
+        self.end_video()
+        self._clean()
+
+    def end_video(self) -> None:
+        """The audio read is over, so its video read is too; its thread then sees the stream end."""
+        if self._video is not None:
+            self._video.kill()
+            self._video.wait(timeout=5)
 
 
-def ytdlp_pipe(url: str, live: bool) -> Pipeline:
+def ytdlp_pipe(url: str, live: bool, video: VideoSpec | None = None) -> Pipeline:
     """
     The whole of a YouTube video, from its first second, as yt-dlp downloads it and ffmpeg decodes it.
 
@@ -106,11 +159,36 @@ def ytdlp_pipe(url: str, live: bool) -> Pipeline:
     that has been live for two hours is transcribed from the start and then followed in real time.
     """
     from_start = ["--live-from-start"] if live else []
-    downloader = subprocess.Popen([*YTDLP, *from_start, "-o", "-", url], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    decoder = subprocess.Popen([*FFMPEG, "-i", "pipe:0", *PCM_OUT], stdin=downloader.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    # The decoder holds the pipe now; closing our copy lets the downloader see a broken pipe if the decoder dies.
-    downloader.stdout.close()
-    return Pipeline(downloader, decoder)
+
+    def pipe(fmt: list[str], out: list[str], video: Pipeline | None = None) -> Pipeline:
+        # A live read keeps its fragments on disk under fixed names (`--Frag1`); two reads in one directory would
+        # overwrite each other's, so each read gets its own.
+        scratch = tempfile.mkdtemp(prefix="yt-read-")
+        downloader = subprocess.Popen(
+            [*YTDLP, *fmt, *from_start, "-P", f"temp:{scratch}", "-o", "-", url], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=scratch
+        )
+        decoder = subprocess.Popen([*FFMPEG, "-i", "pipe:0", *out], stdin=downloader.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        # The decoder holds the pipe now; closing our copy lets the downloader see a broken pipe if the decoder dies.
+        downloader.stdout.close()
+        return Pipeline(downloader, decoder, video=video, scratch=scratch)
+
+    frames = None
+    if video is not None:
+        # The last -f wins, so this replaces the audio format in YTDLP.
+        frames = pipe(["-f", VIDEO_FORMAT], ["-an", "-vf", video.filter(), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+    return pipe([], PCM_OUT, video=frames)
+
+
+def read_pictures(stream: BinaryIO, spec: VideoSpec, emit: Callable[[float, np.ndarray], None]) -> None:
+    """Every frame on the stream, until it ends; frame n is at stream time n * every_s, as the read starts at the top."""
+    size = spec.width * spec.height * 3
+    n = 0
+    while True:
+        data = stream.read(size)
+        if len(data) < size:
+            return
+        emit(round(n * spec.every_s, 3), np.frombuffer(data, dtype=np.uint8).reshape(spec.height, spec.width, 3))
+        n += 1
 
 
 def ffmpeg_raw_pcm(path: str) -> subprocess.Popen:
@@ -157,10 +235,12 @@ class YoutubeSource:
         self,
         url: str,
         probe: Callable[[str], Probe] = probe_youtube,
-        spawn: Callable[[str, bool], Pipeline] = ytdlp_pipe,
+        spawn: Callable[[str, bool, VideoSpec | None], Pipeline] = ytdlp_pipe,
         spawn_edge: Callable[[str], subprocess.Popen] = ffmpeg_pcm,
         sleep: Callable[[float], None] = time.sleep,
         max_failures: int = 5,
+        video: VideoSpec | None = None,
+        on_picture: Callable[[float, np.ndarray], None] | None = None,
     ) -> None:
         self.url = url
         self._probe = probe
@@ -169,9 +249,38 @@ class YoutubeSource:
         self._sleep = sleep
         self._max_failures = max_failures
         self._stopped = False
+        self._video = video if on_picture is not None else None
+        self._on_picture = on_picture
+        # Every read starts at the top; a picture at or before this one was already handed on.
+        self._last_picture_t = -1.0
 
     def describe(self) -> dict[str, str]:
         return {"url": self.url}
+
+    def _picture(self, t: float, rgb: np.ndarray) -> None:
+        if t <= self._last_picture_t or self._on_picture is None:
+            return
+        self._last_picture_t = t
+        self._on_picture(t, rgb)
+
+    def _watch(self, proc) -> threading.Thread | None:
+        """Drains the read's frames on a thread, so a full video pipe never stalls the audio."""
+        stream = getattr(proc, "video", None)
+        if stream is None or self._video is None:
+            return None
+        spec = self._video
+
+        def run() -> None:
+            try:
+                read_pictures(stream, spec, self._picture)
+            except Exception as error:  # pictures are a bonus; the audio read goes on without them
+                log.warning("caption frames stopped: %s", error)
+            finally:
+                stream.close()
+
+        thread = threading.Thread(target=run, daemon=True, name="caption-frames")
+        thread.start()
+        return thread
 
     def stop(self) -> None:
         self._stopped = True
@@ -199,7 +308,9 @@ class YoutubeSource:
             # Every read but one at the live edge begins at the top, so what was already delivered is read past, by count.
             at_edge = info.live and not from_start
             skip = 0 if at_edge else delivered
-            proc = self._spawn_edge(info.media_url) if at_edge else self._spawn(self.url, info.live)
+            with_video = self._video if not at_edge else None
+            proc = self._spawn_edge(info.media_url) if at_edge else self._spawn(self.url, info.live, with_video)
+            watcher = self._watch(proc) if with_video is not None else None
             got = 0
             finished = False
             try:
@@ -215,6 +326,15 @@ class YoutubeSource:
                 finished = True
             finally:
                 code = _exit_code(proc) if finished else _end(proc)
+                if watcher is not None:
+                    # At a clean end the video read finishes its own stream (it may still be catching up); otherwise
+                    # it ends with the audio.
+                    if not (finished and code == 0):
+                        proc.end_video()
+                    while watcher.is_alive():
+                        watcher.join(timeout=0.5)
+                        if self._stopped:
+                            proc.end_video()
             if not info.live:
                 short = info.duration_s is not None and delivered * FRAME_S < info.duration_s - END_SLACK_S
                 # Read to its end, or read again and found nothing new: the recording is over. Anything else was cut off.

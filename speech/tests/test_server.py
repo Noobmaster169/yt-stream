@@ -117,3 +117,16 @@ def test_replay_reads_the_original_recording(tmp_path: Path):
                     break
     assert events[-1].reason == "source_ended"
     assert (tmp_path / "again" / "audio.raw").stat().st_size == (tmp_path / "orig" / "audio.raw").stat().st_size
+
+
+def test_a_replay_of_a_session_without_frames_has_no_caption_feed(tmp_path: Path):
+    from speech.events import StartMessage
+    from speech.server import build_source
+
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old" / "audio.raw").write_bytes(b"")
+    _, feed = build_source(StartMessage(session_id="r3", replay_of="old"), tmp_path)
+    assert feed is None
+    (tmp_path / "old" / "frames.jsonl").write_text("")
+    _, feed = build_source(StartMessage(session_id="r4", replay_of="old"), tmp_path)
+    assert feed is not None and feed.take(1e9) == []

@@ -1,13 +1,20 @@
 """Read the text in the caption region and pass a frame on only when that text changed."""
 
+import base64
 import io
+import json
+import logging
 import re
+import threading
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
 from PIL import Image
 
-from speech.events import Region
+from speech.events import CaptionFrame, Region
+
+log = logging.getLogger(__name__)
 
 MIN_SCORE = 0.6
 _TOKEN = re.compile(r"[A-Z0-9]{2,}")
@@ -32,15 +39,34 @@ class TextReader(Protocol):
 
 
 class RapidReader:
-    """RapidOCR on the CPU; lines below MIN_SCORE are dropped and the rest joined by a space."""
+    """
+    RapidOCR; lines below MIN_SCORE are dropped and the rest joined by a space.
 
-    def __init__(self) -> None:
-        from rapidocr_onnxruntime import RapidOCR  # heavy; only loaded when captions run
+    On the GPU when onnxruntime-gpu and CUDA are there (about 0.13 s a crop on the box), else on the CPU (about 0.7 s).
+    Captions are upright, so the angle classifier is skipped.
+    """
 
-        self._ocr = RapidOCR()
+    def __init__(self, gpu: bool = True) -> None:
+        import onnxruntime  # heavy; only loaded when captions run
+
+        cuda = gpu and "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+        if cuda:
+            try:
+                # onnxruntime-gpu finds cuDNN and cuBLAS in the nvidia wheels torch already brought.
+                import torch  # noqa: F401
+
+                onnxruntime.preload_dlls()
+            except Exception as error:  # the CPU still reads, only slower
+                log.warning("caption reader: no CUDA libraries, reading on the CPU: %s", error)
+                cuda = False
+        from rapidocr_onnxruntime import RapidOCR
+
+        self._ocr = RapidOCR(det_use_cuda=cuda, cls_use_cuda=cuda, rec_use_cuda=cuda)
+        log.info("caption reader on the %s", "GPU" if cuda else "CPU")
 
     def read(self, rgb: np.ndarray) -> str:
-        result, _ = self._ocr(rgb)
+        # RapidOCR follows OpenCV and expects BGR.
+        result, _ = self._ocr(np.ascontiguousarray(rgb[..., ::-1]), use_cls=False)
         return " ".join(text for _, text, score in result or [] if float(score) >= MIN_SCORE)
 
 
@@ -66,7 +92,11 @@ def encode_jpeg(rgb: np.ndarray, quality: int = 80) -> bytes:
 
 
 class CaptionGate:
-    """Remembers the tokens it last sent and lets a frame through only when they changed."""
+    """
+    Remembers the tokens it last sent and lets a frame through only when they changed.
+
+    It reads and encodes the crop it is given as is: masking is the caller's job (LiveCaptionFeed does it).
+    """
 
     def __init__(self, reader: TextReader, change: float) -> None:
         self.reader = reader
@@ -80,3 +110,122 @@ class CaptionGate:
             return None
         self._last = toks
         return t, text, encode_jpeg(rgb)
+
+
+class CaptionFeed(Protocol):
+    def take(self, upto_t: float) -> list[CaptionFrame]: ...
+
+    def finish(self) -> None:
+        """The source has ended: hand on what is still being read before the session ends."""
+        ...
+
+
+def _frame(t: float, text: str, jpeg: bytes) -> CaptionFrame:
+    return CaptionFrame(t=t, ocr_text=text, jpeg_b64=base64.b64encode(jpeg).decode("ascii"))
+
+
+# Below this mean difference (0..1, on a small grey copy) a crop is the one already read, so its text is too.
+SAME_PIXELS = 0.008
+
+
+def _thumb(rgb: np.ndarray) -> np.ndarray:
+    return rgb[::4, ::4].mean(axis=2, dtype=np.float32)
+
+
+class LiveCaptionFeed:
+    """
+    Crops in from the video thread, sent frames out to the session loop.
+
+    Every crop is read, in order: a caption shows for a few seconds, so dropping crops while catching up would drop
+    captions. When reading falls behind, push() blocks, which slows the video download, never the audio. A crop that
+    looks the same as the last one read is not read again. The loop takes a frame once the audio clock has reached it.
+    """
+
+    def __init__(self, gate: CaptionGate, region: Region, masks: list[Region], backlog: int = 64) -> None:
+        self._gate = gate
+        self._region = region
+        self._masks = masks
+        self._backlog = backlog
+        self._lock = threading.Condition()
+        self._queue: list[tuple[float, np.ndarray]] = []
+        self._ready: list[CaptionFrame] = []
+        self._busy = False
+        self._closed = False
+        self._last_thumb: np.ndarray | None = None
+        self._worker = threading.Thread(target=self._run, daemon=True, name="caption-reader")
+        self._worker.start()
+
+    def push(self, t: float, rgb: np.ndarray) -> None:
+        with self._lock:
+            while len(self._queue) >= self._backlog and not self._closed:
+                self._lock.wait()
+            if self._closed:
+                return
+            self._queue.append((t, rgb))
+            self._lock.notify_all()
+
+    def take(self, upto_t: float) -> list[CaptionFrame]:
+        with self._lock:
+            out = [f for f in self._ready if f.t <= upto_t]
+            self._ready = [f for f in self._ready if f.t > upto_t]
+        return out
+
+    def finish(self, timeout: float | None = None) -> None:
+        """Waits until every crop pushed so far is read."""
+        with self._lock:
+            self._lock.wait_for(lambda: (not self._queue and not self._busy) or self._closed, timeout=timeout)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._lock.notify_all()
+
+    def _read(self, t: float, rgb: np.ndarray) -> None:
+        crop = mask(rgb, self._region, self._masks) if self._masks else rgb
+        thumb = _thumb(crop)
+        if self._last_thumb is not None and float(np.abs(thumb - self._last_thumb).mean()) / 255 < SAME_PIXELS:
+            return
+        self._last_thumb = thumb
+        sent = self._gate.offer(t, crop)
+        if sent is not None:
+            with self._lock:
+                self._ready.append(_frame(*sent))
+
+    def _run(self) -> None:
+        while True:
+            with self._lock:
+                self._lock.wait_for(lambda: self._queue or self._closed)
+                if self._closed:
+                    return
+                t, rgb = self._queue.pop(0)
+                self._busy = True
+                self._lock.notify_all()
+            try:
+                self._read(t, rgb)
+            except Exception as error:  # one unreadable crop must not end captions for the session
+                log.warning("caption crop at %.1f s not read: %s", t, error)
+            finally:
+                with self._lock:
+                    self._busy = False
+                    self._lock.notify_all()
+
+
+class ReplayCaptionFeed:
+    """The crops a session kept, handed out again as the replay's audio clock passes their time."""
+
+    def __init__(self, directory: Path) -> None:
+        self._directory = directory
+        self._rows = [json.loads(line) for line in (directory / "frames.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        self._rows.sort(key=lambda r: r["t"])
+
+    def finish(self) -> None:
+        pass
+
+    def take(self, upto_t: float) -> list[CaptionFrame]:
+        out: list[CaptionFrame] = []
+        while self._rows and self._rows[0]["t"] <= upto_t:
+            row = self._rows.pop(0)
+            path = self._directory / "frames" / row["file"]
+            if path.is_file():
+                out.append(_frame(row["t"], row["ocr_text"], path.read_bytes()))
+        return out

@@ -39,7 +39,7 @@ class SessionConfig(BaseModel):
     caption_every_s: float = Field(default=1.0, gt=0)
     caption_region: Region = Region()
     caption_masks: list[Region] = []
-    caption_change: float = 0.5
+    caption_change: float = Field(default=0.5, ge=0, le=1)
 
 
 class StartMessage(BaseModel):

@@ -53,19 +53,20 @@ transcript name: it is the more accurate source of truth. It builds on the propo
 
 ### 3.1 Video in, same clock
 
-- For a YouTube URL, one yt-dlp process fetches `bv*[height<=720]+ba/ba` and muxes it to stdout (MPEG-TS); one ffmpeg
-  decodes that stream into the existing audio output and, on a second output, cropped frames, one every
-  `caption_every_s` (default 1 s) of stream time. Frame `n` is at stream time `n * caption_every_s`, on the same clock
-  as the audio, since both come from one read that starts at the stream's beginning.
-- If the video part fails, the session carries on as audio-only: a read with video that delivers no audio is retried
-  as today's audio-only download for the rest of the session, with one log line. Frames simply stop. The `/ba`
-  fallback in the format covers a source with no video at all. Reads at a live edge (a stream without rewind) stay
-  audio-only.
+- For a YouTube URL, the audio read is unchanged. Beside it runs a second read of the same URL, video only
+  (`bv*[height<=720]/bv*`), decoded into cropped frames, one every `caption_every_s` (default 1 s). Both reads start at
+  the stream's first second (a live stream with `--live-from-start`, as the audio already does), so frame `n` is at
+  stream time `n * caption_every_s` on the audio's clock. yt-dlp cannot mux a live-from-start read to stdout, which is
+  why the two are apart; reading video from the start catches up at about 7.7x real time.
+- The video read never decides how the audio ends: it is started and ended with each audio read, and if it fails,
+  frames simply stop. A reconnect reads both again from the top; frames at or before the last one handed on are
+  dropped. Reads at a live edge (a stream without rewind) stay audio-only.
 - Sessions from a local file get no frames in this phase.
 
 **Spike results (2026-12-07, Bloomberg's stream `QB5BNdBFujE` on the box):** YouTube now serves it as HLS only, audio
-and video separate, so muxing is the only route; it runs at about 1.05x real time, the same as today's audio-only
-read. Captions are clearly readable at 720p. Every name caption seen sits between 0.58 and 0.87 of the frame height;
+and video separate, a muxed read (without `--live-from-start`) runs at about 1.05x real time, the same as today's audio-only
+read. A muxed read failed later with `--live-from-start` (only video comes out), hence the separate video read.
+Captions are clearly readable at 720p. Every name caption seen sits between 0.58 and 0.87 of the frame height;
 the scrolling ticker is at 0.88 to 0.97. Name captions are brief (one to five seconds) over moving video, so pixel
 change detection either missed them or fired 36 to 99 times in 160 s. Text change detection with a local OCR reader
 fired 8 times in 160 s and caught every appearance of the caption that was on screen in that stretch.
@@ -75,11 +76,17 @@ fired 8 times in 160 s and caught every appearance of the caption that was on sc
 - Crop region: `caption_region` in `SessionConfig`, fractions of the frame `{ x0, y0, x1, y1 }`, default
   `{ 0, 0.55, 1, 0.875 }` (above the ticker), scaled to 1280 px wide for a 16:9 frame. `caption_masks`, a list of
   rectangles in the same frame fractions, is blanked before reading (default none). One layout for every session.
-- **Text gate.** A worker thread reads the text in the newest crop with `rapidocr-onnxruntime` (CPU, about 1.2 s a
-  crop on the box); a crop that arrives while it is busy replaces the one waiting, so it never falls behind. Tokens are
-  the runs of `A-Z0-9` of two or more characters in the upper-cased text of lines read with confidence at least 0.6.
-  A crop is **sent** when its tokens' Jaccard similarity to the last sent crop's tokens is below `caption_change`
-  (default 0.5); the first crop is always sent, and a change to no text at all is a change.
+- **Text gate.** Every crop is read, in order, by a worker thread with `rapidocr-onnxruntime` (angle classifier off):
+  about 0.13 s a crop on the box's GPU with `onnxruntime-gpu` 1.22 (CUDA 12, libraries from torch), about 0.7 s on
+  the CPU as a fallback. Crops wait in a bounded queue; when it is full the video read waits, never the audio, so no
+  crop is dropped while catching up. A crop whose small grey copy differs from the last read one by under 0.8% is not
+  read again. Tokens are the runs of `A-Z0-9` of two or more characters in the upper-cased text of lines read with
+  confidence at least 0.6. A crop is **sent** when its tokens' Jaccard similarity to the last sent crop's tokens is
+  below `caption_change` (default 0.5); the first crop is always sent, and a change to no text at all is a change.
+  At a source's clean end the queue is read to the end before the session ends.
+- **Measured (2026-12-07, box, GPU):** a live-from-start read caught up about 1,485 s of stream in 150 s with every
+  crop read; 238 crops were sent, most during a fast-cut guest promo, so expect a few hundred vision calls an hour on
+  promo-heavy stretches.
 - A sent crop is written as JPEG (quality 80) to `data/<session_id>/frames/<t>.jpg`, plus one line in `frames.jsonl`
   (`t`, file name, `ocr_text`). The recorder already owns the session directory.
 - Each sent crop becomes an event `caption.frame { t, ocr_text, jpeg_b64 }`. A crop is tens of KB, and the backend has

@@ -8,6 +8,7 @@ from typing import Callable, Iterator
 import numpy as np
 
 from speech.asr import Transcriber, to_segment
+from speech.captions import CaptionFeed
 from speech.chunker import Chunk, Chunker
 from speech.clock import StreamClock
 from speech.diarization import Diarization
@@ -25,6 +26,7 @@ def run_session(
     now: Callable[[], float] = time.time,
     stop: threading.Event | None = None,
     diarizer: Diarizer | None = None,
+    captions: CaptionFeed | None = None,
 ) -> Iterator[Event]:
     clock = StreamClock()
     chunker = Chunker(start.config.chunk_min_s, start.config.chunk_max_s, start.config.silence_s)
@@ -50,6 +52,14 @@ def run_session(
             gpu_ms_diar=diarization.gpu_ms if diarization is not None else 0.0,
             buffer_s=chunker.buffered_s,
         ))
+
+    def caption_frames(upto_t: float) -> Iterator[Event]:
+        if captions is None:
+            return
+        for frame in captions.take(upto_t):
+            if recorder:
+                recorder.write_crop(frame)
+            yield record(frame)
 
     def ended(event: SessionEnded) -> SessionEnded:
         # The event already carries the first error; failing to write it must not replace that error.
@@ -83,12 +93,18 @@ def run_session(
             if diarization is not None:
                 for event in diarization.push(frame, clock.t):
                     yield record(event)
+            # A crop is handed on once the audio has reached its time, so frames and audio stay in step at any speed.
+            yield from caption_frames(clock.t)
         tail = chunker.flush()
         if tail:
             yield from transcribe(tail)
         if diarization is not None and not stopped:
             for event in diarization.finish(clock.t):
                 yield record(event)
+        if captions is not None and not stopped:
+            # The video can run ahead of what has been read; a recording's last captions are still worth having.
+            captions.finish()
+        yield from caption_frames(float("inf") if not stopped else clock.t)
         yield record(SessionEnded(reason="stopped" if stopped else "source_ended"))
     except Exception as error:
         yield ended(SessionEnded(reason="error", message=str(error)))

@@ -45,3 +45,28 @@ def test_mask_blacks_the_masked_part_of_the_crop():
 def test_region_must_be_ordered():
     with pytest.raises(ValidationError):
         Region(x0=0.5, x1=0.4)
+
+
+def test_the_live_feed_reads_every_crop_in_order_and_skips_one_it_already_read():
+    import numpy as np
+
+    from speech.captions import CaptionGate, LiveCaptionFeed
+    from speech.events import Region
+
+    texts = iter(["TYLER KENDALL", "", "GUY JOHNSON"])
+    read: list[float] = []
+
+    class Reader:
+        def read(self, rgb):
+            read.append(0)
+            return next(texts)
+
+    feed = LiveCaptionFeed(CaptionGate(Reader(), 0.5), Region(), [], backlog=2)
+    a, b, c = (np.full((8, 8, 3), v, dtype=np.uint8) for v in (0, 200, 90))
+    for t, crop in [(0.0, a), (1.0, a), (2.0, b), (3.0, c)]:
+        feed.push(t, crop)  # backlog 2: the third push waits for the reader instead of dropping a crop
+    feed.finish(timeout=5)
+    feed.close()
+    # t=1 looks like t=0 and is not read again; every other crop is read and, its text having changed, sent.
+    assert len(read) == 3
+    assert [(f.t, f.ocr_text) for f in feed.take(1e9)] == [(0.0, "TYLER KENDALL"), (2.0, ""), (3.0, "GUY JOHNSON")]

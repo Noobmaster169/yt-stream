@@ -3,14 +3,20 @@ import io
 import pytest
 
 from speech.clock import FRAME_SAMPLES
-from speech.source import FRAME_BYTES, FRAME_S, FileSource, Probe, SourceError, YoutubeSource, read_frames
+from speech.events import Region
+from speech.source import FRAME_BYTES, FRAME_S, FileSource, Probe, SourceError, VideoSpec, YoutubeSource, read_frames
 
 
 class FakeProc:
-    def __init__(self, data: bytes, code: int = 0) -> None:
+    def __init__(self, data: bytes, code: int = 0, pictures: int | None = None) -> None:
         self.stdout = io.BytesIO(data)
+        # A read with video: `pictures` frames of the tiny SPEC below on the second output.
+        self.video = None if pictures is None else io.BytesIO(bytes(SPEC.width * SPEC.height * 3 * pictures))
         self.killed = False
         self.code = code
+
+    def end_video(self):
+        pass
 
     def wait(self, timeout=None):
         return self.code
@@ -47,7 +53,10 @@ RECORDING = Probe(live=False, duration_s=None, media_url="media")
 LIVE = Probe(live=True, duration_s=None, media_url="edge")
 
 
-def youtube(probes, **spawns):
+SPEC = VideoSpec(every_s=1.0, region=Region(), width=2, height=2)
+
+
+def youtube(probes, video=None, on_picture=None, **spawns):
     """A source whose probe answers from a list (the last answer repeats) and records what it was asked to open."""
     opened: list[tuple] = []
     answers = list(probes)
@@ -65,10 +74,13 @@ def youtube(probes, **spawns):
 
         return spawn
 
-    def spawn(url: str, live: bool):
-        return opener("live" if live else "recording")(url)
+    def spawn(url: str, live: bool, video=None):
+        return opener("live" if live else "recording")(url, *([video] if video is not None else []))
 
-    source = YoutubeSource("https://yt/v", probe=probe, spawn=spawn, spawn_edge=opener("edge"), sleep=lambda s: None, max_failures=3)
+    source = YoutubeSource(
+        "https://yt/v", probe=probe, spawn=spawn, spawn_edge=opener("edge"), sleep=lambda s: None, max_failures=3,
+        video=video, on_picture=on_picture,
+    )
     return source, opened
 
 
@@ -154,3 +166,16 @@ def test_raw_pcm_spawn_names_the_input_format(monkeypatch):
     # The format flags must come before -i: they describe the input, which has no header to probe.
     assert cmd[cmd.index("-i") - 6 : cmd.index("-i")] == ["-f", "s16le", "-ar", "16000", "-ac", "1"]
     assert cmd[cmd.index("-i") + 1] == "/data/s1/audio.raw"
+
+
+def test_pictures_from_a_read_again_from_the_top_are_handed_on_once():
+    seen: list[float] = []
+    source, _ = youtube(
+        [Probe(live=False, duration_s=5 * FRAME_S + 60, media_url="media")],
+        video=SPEC,
+        on_picture=lambda t, rgb: seen.append(t),
+        recording=[FakeProc(FRAME * 2, code=1, pictures=3), FakeProc(FRAME * 3, pictures=5), FakeProc(FRAME * 3, pictures=5)],
+    )
+    list(source.frames())
+    assert seen == [0.0, 1.0, 2.0, 3.0, 4.0]
+
