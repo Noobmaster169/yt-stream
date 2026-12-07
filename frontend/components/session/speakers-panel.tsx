@@ -46,7 +46,7 @@ export function SpeakersPanel({ state, onOpenCall }: { state: SessionState; onOp
                       <span className={`min-w-0 truncate ${speaker.name ? "text-ink" : "text-ink-faint"}`}>{speaker.name ?? "unnamed"}</span>
                       {speaker.name && speaker.name_source === "caption" && (
                         <span className="shrink-0 text-[10px] text-ink-faint" title="name read from an on-screen caption">
-                          caption
+                          caption<span className="sr-only"> (from on-screen caption)</span>
                         </span>
                       )}
                       <span className="ml-auto shrink-0 text-ink">{speaker.merged_into ? `into ${speaker.merged_into}` : formatT(speaker.talk_s)}</span>
@@ -64,7 +64,7 @@ export function SpeakersPanel({ state, onOpenCall }: { state: SessionState; onOp
                 </button>
                 {expanded && (
                   <div className="bg-panel pb-1">
-                    <SpeakerDetailView sessionId={state.session.id} speakerId={id} onOpenCall={onOpenCall} />
+                    <SpeakerDetailView sessionId={state.session.id} speakerId={id} speakers={state.speakers} onOpenCall={onOpenCall} />
                   </div>
                 )}
               </li>
