@@ -38,6 +38,10 @@ The box's `diarize` env needs `pip install pillow rapidocr-onnxruntime`, then, f
       (Scarlet Fu, Haidi Stroud-Watts, Guy Johnson, Arif Husain), `frames/` and `frames.jsonl` written.
 - [x] A real vision call reads "Arif Husain, T. Rowe Price CIO & Fixed Income Global Head" from a crop that also holds
       a `HUSAIN:` headline.
-- [ ] Live QA after deploy: a guest captioned on screen gets the caption's name in the speakers panel with the
-      "caption" marker; the drawer shows the crop; a host asking a question under a guest's caption is not renamed
-      (a rejected "no dominant speaker" span in the drawer instead). Record vision calls per hour.
+- [x] Deployed 2026-12-07 (`0560a02`, then `be16b97` so auto-deploy keeps `onnxruntime-gpu` over the CPU build that
+      `rapidocr-onnxruntime` pulls in). A 90 s live session on `QB5BNdBFujE` (extraction off) through the deployed api:
+      23 crops sent and read (12 other, 8 headline, 2 promo, 1 person), 23 vision calls at 8.6 s mean, no errors; one
+      accepted span named S1 "Maria Municchi, M&G Investments, Multi-Asset Fund Manager" (share 1.0), checked against
+      the crop, whose "OHB FALLS…" headline was rightly ignored.
+- [ ] Watch on the dashboard: the "caption" marker in the speakers panel, the crop in the drawer, and a host asking a
+      question under a guest's caption left unnamed (a rejected "no dominant speaker" span).
