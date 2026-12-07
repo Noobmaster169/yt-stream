@@ -1,0 +1,78 @@
+import type { Reading } from "../agents/caption";
+import type { Speaker, Turn } from "../contracts";
+
+/** The span key for a name: case and spacing ignored. */
+export function nameKey(name: string): string {
+  return name.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+export interface OpenSpan {
+  key: string;
+  name: string;
+  title: string | null;
+  text: string;
+  t0: number;
+  /** The t of the latest reading in the span. */
+  lastT: number;
+  firstFrameId: number;
+}
+
+export interface ClosedSpan extends OpenSpan {
+  t1: number;
+}
+
+export function closeAt(open: OpenSpan, t: number): ClosedSpan {
+  return { ...open, t1: Math.max(t, open.lastT) };
+}
+
+/**
+ * One reading into the span being built. A person reading with the same name extends it; anything else (another name,
+ * another kind, nothing on screen) closes it at that reading's t and opens a new span when it is a named person.
+ */
+export function pushReading(open: OpenSpan | null, r: Reading): { open: OpenSpan | null; closed: ClosedSpan | null } {
+  const name = r.kind === "person" ? (r.name?.trim() ?? "") : "";
+  const key = name === "" ? null : nameKey(name);
+  if (open && key === open.key) return { open: { ...open, title: open.title ?? r.title, lastT: Math.max(open.lastT, r.t) }, closed: null };
+  const closed = open ? closeAt(open, r.t) : null;
+  const next: OpenSpan | null = key === null ? null : { key, name, title: r.title, text: r.text ?? "", t0: r.t, lastT: r.t, firstFrameId: r.frameId };
+  return { open: next, closed };
+}
+
+/** Seconds each speaker id talks inside [t0, t1], turns clipped to it. */
+export function speechSeconds(turns: Turn[], t0: number, t1: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const turn of turns) {
+    const overlap = Math.min(turn.t1, t1) - Math.max(turn.t0, t0);
+    if (overlap > 0) out[turn.speaker_id] = (out[turn.speaker_id] ?? 0) + overlap;
+  }
+  return out;
+}
+
+export interface SpanConfig {
+  caption_share: number;
+  caption_min_speech_s: number;
+}
+
+const round2 = (x: number): number => Math.round(x * 100) / 100;
+const byId = (a: string, b: string): number => a.localeCompare(b, "en", { numeric: true });
+
+/** The dominant speaker of a span: one id holding at least caption_share of at least caption_min_speech_s of labelled speech. */
+export function judgeSpan(seconds: Record<string, number>, cfg: SpanConfig): { speakerId: string | null; shares: Record<string, number>; reason: string | null } {
+  const total = Object.values(seconds).reduce((a, b) => a + b, 0);
+  const ids = Object.keys(seconds).sort(byId);
+  const shares = Object.fromEntries(ids.map((id) => [id, total > 0 ? round2(seconds[id]! / total) : 0]));
+  if (total < cfg.caption_min_speech_s) return { speakerId: null, shares, reason: `only ${total.toFixed(1)} s of labelled speech` };
+  const ranked = [...ids].sort((a, b) => seconds[b]! - seconds[a]! || byId(a, b));
+  const top = ranked[0]!;
+  if (seconds[top]! / total < cfg.caption_share) {
+    return { speakerId: null, shares, reason: `no dominant speaker: ${ranked.map((id) => `${id} ${shares[id]}`).join(", ")}` };
+  }
+  return { speakerId: top, shares, reason: null };
+}
+
+/** Precedence between caption names: a caption name held at an equal or higher share stays. Null means the new one may land. */
+export function captionVerdict(current: Speaker | undefined, share: number): string | null {
+  if (current?.name_source !== "caption" || current.name === null) return null;
+  const held = current.name_confidence ?? 0;
+  return held >= share ? `keeps caption name ${current.name} at ${held.toFixed(2)}` : null;
+}

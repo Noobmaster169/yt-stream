@@ -98,3 +98,13 @@ test("judgeProposals rejects a quote that never mentions the name, matching whol
   expect(judge("K", "I also agree, K.")).toEqual(["rejected", "quote does not contain the name"]);
   expect(judge("Al", "I also agree, K.")).toEqual(["rejected", "quote does not contain the name"]);
 });
+
+test("a caption-named speaker (share below the floor) is not a candidate, a proposal for it is rejected, and the roster shows its caption name", () => {
+  const roster = [speaker("S1", { name: "Arif Husain", role: "Economist", name_confidence: 0.6, name_source: "caption", name_frame_id: 7 }), speaker("S2")];
+  const window = selectNameWindow([line(0, "S1", "I'm Arif Husain."), line(4, "S2", "Thanks Arif.")], roster, cfg)!;
+  expect(window).toMatchObject({ present: ["S1", "S2"], candidates: ["S2"] });
+  expect(selectNameWindow([line(0, "S1", "I'm Arif Husain.")], roster, cfg)).toBeNull();
+  const judged = judgeProposals([{ speaker_id: "S1", name: "Arif Husain", role: null, confidence: 0.99, quote: "I'm Arif Husain." }], window, roster, 0.7);
+  expect(judged.map((j) => [j.status, j.reason])).toEqual([["rejected", "S1 has a caption name"]]);
+  expect(renderNameWindow(window, roster).split("\n")[1]).toBe("S1: Arif Husain, Economist (from caption)");
+});
