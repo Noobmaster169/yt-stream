@@ -56,16 +56,20 @@ export interface SpanConfig {
 const round2 = (x: number): number => Math.round(x * 100) / 100;
 const byId = (a: string, b: string): number => a.localeCompare(b, "en", { numeric: true });
 
-/** The dominant speaker of a span: one id holding at least caption_share of at least caption_min_speech_s of labelled speech. */
+/**
+ * The dominant speaker of a span: one id holding at least caption_share of at least caption_min_speech_s of labelled speech.
+ * Shares are rounded to 2 places, and the rounded share is what is compared, shown and returned.
+ */
 export function judgeSpan(seconds: Record<string, number>, cfg: SpanConfig): { speakerId: string | null; shares: Record<string, number>; reason: string | null } {
   const total = Object.values(seconds).reduce((a, b) => a + b, 0);
   const ids = Object.keys(seconds).sort(byId);
-  const shares = Object.fromEntries(ids.map((id) => [id, total > 0 ? round2(seconds[id]! / total) : 0]));
+  if (total <= 0) return { speakerId: null, shares: Object.fromEntries(ids.map((id) => [id, 0])), reason: "no labelled speech" };
+  const shares: Record<string, number> = Object.fromEntries(ids.map((id) => [id, round2((seconds[id] ?? 0) / total)]));
   if (total < cfg.caption_min_speech_s) return { speakerId: null, shares, reason: `only ${total.toFixed(1)} s of labelled speech` };
-  const ranked = [...ids].sort((a, b) => seconds[b]! - seconds[a]! || byId(a, b));
-  const top = ranked[0]!;
-  if (seconds[top]! / total < cfg.caption_share) {
-    return { speakerId: null, shares, reason: `no dominant speaker: ${ranked.map((id) => `${id} ${shares[id]}`).join(", ")}` };
+  const ranked = [...ids].sort((a, b) => (seconds[b] ?? 0) - (seconds[a] ?? 0) || byId(a, b));
+  const top = ranked[0];
+  if (top === undefined || (shares[top] ?? 0) < cfg.caption_share) {
+    return { speakerId: null, shares, reason: `no dominant speaker: ${ranked.map((id) => `${id} ${(shares[id] ?? 0).toFixed(2)}`).join(", ")}` };
   }
   return { speakerId: top, shares, reason: null };
 }

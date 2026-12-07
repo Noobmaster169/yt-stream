@@ -25,9 +25,14 @@ test("person readings with the same name (case and spacing ignored) form one spa
 test("dominance: clipped speech per id, no dominant speaker, a dominant one, and too little speech", () => {
   const seconds = speechSeconds([turn(0, 15, "S2"), turn(15, 30, "S4")], 5, 25);
   expect(seconds).toEqual({ S2: 10, S4: 10 });
-  expect(judgeSpan(seconds, cfg)).toEqual({ speakerId: null, shares: { S2: 0.5, S4: 0.5 }, reason: "no dominant speaker: S2 0.5, S4 0.5" });
+  expect(judgeSpan(seconds, cfg)).toEqual({ speakerId: null, shares: { S2: 0.5, S4: 0.5 }, reason: "no dominant speaker: S2 0.50, S4 0.50" });
   expect(judgeSpan(speechSeconds([turn(0, 7, "S2"), turn(7, 30, "S4")], 5, 25), cfg)).toEqual({ speakerId: "S4", shares: { S2: 0.1, S4: 0.9 }, reason: null });
   expect(judgeSpan({ S2: 2 }, cfg).reason).toBe("only 2.0 s of labelled speech");
+});
+
+test("a span with no labelled speech is rejected, even when no minimum is set", () => {
+  expect(judgeSpan({}, { ...cfg, caption_min_speech_s: 0 })).toEqual({ speakerId: null, shares: {}, reason: "no labelled speech" });
+  expect(judgeSpan({ S2: 0 }, { ...cfg, caption_min_speech_s: 0 })).toEqual({ speakerId: null, shares: { S2: 0 }, reason: "no labelled speech" });
 });
 
 test("captionVerdict keeps a caption name held at an equal or higher share", () => {
