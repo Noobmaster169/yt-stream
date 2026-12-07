@@ -46,7 +46,7 @@ export function createSessionRunner(deps: {
     captioners.delete(sessionId);
     // Detached like the loops: the spans still open are judged with the labels in force now.
     captioner
-      ?.finish()
+      ?.finish({ cancel: opts.cancel })
       .catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "final caption pass failed"));
     const own = loops.get(sessionId) ?? [];
     loops.delete(sessionId);

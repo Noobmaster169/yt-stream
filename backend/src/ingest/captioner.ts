@@ -20,8 +20,11 @@ export interface Captioner {
   onFrame(event: CaptionFrameEvent): void;
   /** A diarization window arrived, so spans that ended before it are settled and can be judged. */
   onWindow(): void;
-  /** The session is over: drain, close the open span, and judge every span left with the labels in force now. */
-  finish(): Promise<void>;
+  /**
+   * The session is over: close the open span and judge every span left with the labels in force now. A user's stop
+   * (`cancel`) skips the crops still queued, so no vision call is paid for after it.
+   */
+  finish(opts?: { cancel?: boolean }): Promise<void>;
 }
 
 export type CaptionerFactory = (input: { db: Queryable; hub: Hub; sessionId: string; config: Record<string, unknown> }) => Captioner | null;
@@ -45,6 +48,7 @@ export function createCaptioner(deps: CaptionerDeps): Captioner {
   let open: OpenSpan | null = null;
   // Closed spans waiting for diarization to settle their range, oldest first.
   let pending: ClosedSpan[] = [];
+  let cancelled = false;
 
   const enqueue = (work: () => Promise<void>): Promise<void> => {
     queue = queue.then(work).catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "caption step failed"));
@@ -75,17 +79,27 @@ export function createCaptioner(deps: CaptionerDeps): Captioner {
     if (pending.length === 0) return;
     const latest = await diarization.latestWindow(db, sessionId);
     // A window that starts after the span's end has had its say over all of it: those labels are final.
-    const ready = all ? pending : pending.filter((s) => latest !== null && latest.t0 > s.t1);
-    pending = pending.filter((s) => !ready.includes(s));
-    for (const span of ready) await judge(span);
+    const ready = all ? [...pending] : pending.filter((s) => latest !== null && latest.t0 > s.t1);
+    for (const span of ready) {
+      try {
+        await judge(span);
+      } catch (error) {
+        // One span that fails to store must not take the others with it.
+        log.error({ sessionId, t0: span.t0, err: error instanceof Error ? error.message : String(error) }, "caption span not judged");
+      }
+      pending = pending.filter((s) => s !== span);
+    }
   }
 
   return {
     onFrame(event) {
       void enqueue(async () => {
+        if (cancelled) return;
         const frame = await captions.insertFrame(db, sessionId, { t: event.t, ocrText: event.ocr_text, image: Buffer.from(event.jpeg_b64, "base64") });
         const { call, reading } = await readCaption({ db, llm, sessionId, prompt }, { id: frame.id, t: frame.t, ocrText: event.ocr_text, jpegB64: event.jpeg_b64 });
         if (call) hub.publish(sessionId, { type: "call", data: call });
+        // A failed call read nothing: the crop is not used, so it cannot cut a span short.
+        if (call?.error) return;
         const step = pushReading(open, reading);
         open = step.open;
         if (step.closed) pending.push(step.closed);
@@ -95,7 +109,8 @@ export function createCaptioner(deps: CaptionerDeps): Captioner {
     onWindow() {
       void enqueue(() => judgeSettled());
     },
-    async finish() {
+    async finish(opts = {}) {
+      if (opts.cancel) cancelled = true;
       await enqueue(async () => {
         if (open !== null) {
           const latest = await diarization.latestWindow(db, sessionId);
