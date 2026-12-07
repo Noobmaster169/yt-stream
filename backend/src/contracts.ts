@@ -269,7 +269,8 @@ export const CaptionConfig = z.object({
   captions: z.boolean().default(true),
   caption_share: z.number().min(0.5).max(1).default(0.7), // below half, two speakers could both "dominate" a span
   caption_min_speech_s: z.number().nonnegative().default(3),
-  caption_model: z.string().min(1).default("haiku"),
+  // Measured 2026-12-07 on a crop with a name caption beside a "HUSAIN:" headline: sonnet read the person (6.4 s), haiku called it other (6.8 s).
+  caption_model: z.string().min(1).default("sonnet"),
   caption_prompt: z.string().regex(/^v\d+$/).default("v1"),
 });
 export type CaptionConfig = z.infer<typeof CaptionConfig>;

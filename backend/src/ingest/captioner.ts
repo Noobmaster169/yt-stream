@@ -1,4 +1,4 @@
-import { readCaption } from "../agents/caption";
+import { type Reading, readCaption } from "../agents/caption";
 import type { LlmClient } from "../agents/llm-client";
 import { loadPrompt } from "../agents/prompts/registry";
 import { CaptionConfig, type CaptionFrameEvent } from "../contracts";
@@ -14,6 +14,9 @@ import * as speakers from "../repositories/speakers";
 const log = childLogger({ module: "captioner" });
 
 const LOST_RACE = "speaker merged or named more strongly during the check";
+// Vision calls take about 6 s each; a promo reel can send a crop every few seconds. Reads run this many at once, and
+// their results are folded into spans in the order the frames came.
+const READS_AT_ONCE = 4;
 
 export interface Captioner {
   /** A crop whose text changed: stored, read, and folded into the caption spans. Returns at once; the work is queued. */
@@ -49,6 +52,29 @@ export function createCaptioner(deps: CaptionerDeps): Captioner {
   // Closed spans waiting for diarization to settle their range, oldest first.
   let pending: ClosedSpan[] = [];
   let cancelled = false;
+  let reading = 0;
+  const waiting: (() => void)[] = [];
+
+  async function slot<T>(work: () => Promise<T>): Promise<T> {
+    if (reading >= READS_AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
+    reading++;
+    try {
+      return await work();
+    } finally {
+      reading--;
+      waiting.shift()?.();
+    }
+  }
+
+  /** Stores and reads one crop; null when it was skipped (a stop) or read nothing (a failed call). */
+  async function read(event: CaptionFrameEvent): Promise<Reading | null> {
+    if (cancelled) return null;
+    const frame = await captions.insertFrame(db, sessionId, { t: event.t, ocrText: event.ocr_text, image: Buffer.from(event.jpeg_b64, "base64") });
+    const { call, reading: result } = await readCaption({ db, llm, sessionId, prompt }, { id: frame.id, t: frame.t, ocrText: event.ocr_text, jpegB64: event.jpeg_b64 });
+    if (call) hub.publish(sessionId, { type: "call", data: call });
+    // A failed call read nothing: the crop is not used, so it cannot cut a span short.
+    return call?.error ? null : result;
+  }
 
   const enqueue = (work: () => Promise<void>): Promise<void> => {
     queue = queue.then(work).catch((error: unknown) => log.error({ sessionId, err: error instanceof Error ? error.message : String(error) }, "caption step failed"));
@@ -93,13 +119,11 @@ export function createCaptioner(deps: CaptionerDeps): Captioner {
 
   return {
     onFrame(event) {
+      // The read starts now, alongside others; folding it into the spans waits its turn.
+      const result = slot(() => read(event));
       void enqueue(async () => {
-        if (cancelled) return;
-        const frame = await captions.insertFrame(db, sessionId, { t: event.t, ocrText: event.ocr_text, image: Buffer.from(event.jpeg_b64, "base64") });
-        const { call, reading } = await readCaption({ db, llm, sessionId, prompt }, { id: frame.id, t: frame.t, ocrText: event.ocr_text, jpegB64: event.jpeg_b64 });
-        if (call) hub.publish(sessionId, { type: "call", data: call });
-        // A failed call read nothing: the crop is not used, so it cannot cut a span short.
-        if (call?.error) return;
+        const reading = await result;
+        if (reading === null) return;
         const step = pushReading(open, reading);
         open = step.open;
         if (step.closed) pending.push(step.closed);

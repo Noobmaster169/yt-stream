@@ -33,7 +33,7 @@ test("a person answer returns the name and title and stores one reading with the
     const { s, frame } = await seed(tx, "CATHIE WOOD CEO, ARK INVEST");
     const llm = fakeLlm(JSON.stringify({ kind: "person", name: "Cathie Wood", title: "CEO, Ark Invest", text: "CATHIE WOOD\nCEO, ARK INVEST" }));
     const result = await readCaption({ db: tx, llm: llm.client, sessionId: s.id, prompt }, frame);
-    expect(llm.requests[0]).toMatchObject({ model: "haiku", user: `caption frame ${frame.id} at 01:15; local OCR read: "CATHIE WOOD CEO, ARK INVEST"`, images: [{ mediaType: "image/jpeg", data: "anBlZw==" }] });
+    expect(llm.requests[0]).toMatchObject({ model: "sonnet", user: `caption frame ${frame.id} at 01:15; local OCR read: "CATHIE WOOD CEO, ARK INVEST"`, images: [{ mediaType: "image/jpeg", data: "anBlZw==" }] });
     expect(result.call).toMatchObject({ step: "caption", prompt_version: "v1", error: null });
     expect(result.reading).toEqual({ t: 75, frameId: frame.id, kind: "person", name: "Cathie Wood", title: "CEO, Ark Invest", text: "CATHIE WOOD\nCEO, ARK INVEST" });
     const { rows } = await tx.query<{ call_id: string; kind: string; name: string }>(`select call_id, kind, name from caption_readings where session_id = $1`, [s.id]);
