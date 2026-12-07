@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "vitest";
 
 import { closePool } from "../src/db";
 import * as calls from "../src/repositories/calls";
+import * as captions from "../src/repositories/captions";
 import * as diarization from "../src/repositories/diarization";
 import * as segments from "../src/repositories/segments";
 import * as sessions from "../src/repositories/sessions";
@@ -18,7 +19,7 @@ test("upsert creates a speaker, then widens its seen range and keeps talk time u
     const s = await newSession(tx);
     expect(await speakers.upsert(tx, s.id, { speakerId: "S1", firstSeenT: 5, lastSeenT: 5 })).toEqual({
       speaker_id: "S1", first_seen_t: 5, last_seen_t: 5, talk_s: 0, merged_into: null,
-      name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null,
+      name: null, role: null, name_confidence: null, name_quote: null, name_call_id: null, name_source: null, name_frame_id: null,
     });
     await speakers.upsert(tx, s.id, { speakerId: "S1", firstSeenT: 8, lastSeenT: 20, talkS: 12.5 });
     const again = await speakers.upsert(tx, s.id, { speakerId: "S1", firstSeenT: 3, lastSeenT: 10 });
@@ -126,5 +127,43 @@ test("inheritName gives the survivor the more confident name only", async () => 
     expect(await speakers.inheritName(tx, s.id, "S3", "S1")).toBeNull();
     expect((await speakers.get(tx, s.id, "S1"))?.name).toBe("Cathie Wood");
     expect(await speakers.inheritName(tx, s.id, "S1", "S99")).toBeNull();
+  });
+});
+
+const frame = (tx: Parameters<typeof sessions.create>[0], sessionId: string, t: number) =>
+  captions.insertFrame(tx, sessionId, { t, ocrText: "CATHIE WOOD ARK INVEST", image: Buffer.from([0xff, 0xd8, 0xff]) });
+
+test("a caption name replaces a transcript name, a transcript name never replaces it, a weaker caption share is refused", async () => {
+  await inRollback(async (tx) => {
+    const s = await newSession(tx);
+    const call = await nameCall(tx, s.id);
+    const f1 = await frame(tx, s.id, 10);
+    await speakers.upsert(tx, s.id, { speakerId: "S1", firstSeenT: 0, lastSeenT: 5 });
+    await speakers.setName(tx, s.id, "S1", { name: "Kathy Wood", role: "guest", confidence: 0.9, quote: "joining us is Kathy", callId: call.id });
+
+    expect(await speakers.setCaptionName(tx, s.id, "S1", { name: "Cathie Wood", role: "CEO, Ark Invest", share: 0.6, text: "CATHIE WOOD ARK INVEST", frameId: f1.id }))
+      .toMatchObject({
+        name: "Cathie Wood", role: "CEO, Ark Invest", name_confidence: 0.6, name_quote: "CATHIE WOOD ARK INVEST",
+        name_call_id: null, name_source: "caption", name_frame_id: f1.id,
+      });
+    expect(await speakers.setName(tx, s.id, "S1", { name: "Tom Keene", role: null, confidence: 0.99, quote: "I'm Tom Keene", callId: call.id })).toBeNull();
+    expect((await speakers.get(tx, s.id, "S1"))?.name).toBe("Cathie Wood");
+    expect(await speakers.setCaptionName(tx, s.id, "S1", { name: "Tom Keene", role: null, share: 0.55, text: "TOM KEENE", frameId: f1.id })).toBeNull();
+    expect(await speakers.get(tx, s.id, "S1")).toMatchObject({ name: "Cathie Wood", name_source: "caption" });
+  });
+});
+
+test("inheritName moves a caption name onto a survivor holding a transcript name", async () => {
+  await inRollback(async (tx) => {
+    const s = await newSession(tx);
+    const call = await nameCall(tx, s.id);
+    const f1 = await frame(tx, s.id, 10);
+    for (const [id, t] of [["S1", 0], ["S2", 6]] as const) await speakers.upsert(tx, s.id, { speakerId: id, firstSeenT: t, lastSeenT: t + 3 });
+    await speakers.setName(tx, s.id, "S1", { name: "Kathy Wood", role: "guest", confidence: 0.95, quote: "joining us is Kathy", callId: call.id });
+    await speakers.setCaptionName(tx, s.id, "S2", { name: "Cathie Wood", role: "CEO, Ark Invest", share: 0.7, text: "CATHIE WOOD ARK INVEST", frameId: f1.id });
+
+    expect(await speakers.inheritName(tx, s.id, "S2", "S1")).toMatchObject({
+      speaker_id: "S1", name: "Cathie Wood", name_confidence: 0.7, name_call_id: null, name_source: "caption", name_frame_id: f1.id,
+    });
   });
 });

@@ -61,12 +61,15 @@ export const SpeechEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("diar.turns"), window: DiarWindow, turns: z.array(Turn), matches: z.array(Match), gpu_ms: z.number() }),
   z.object({ type: z.literal("speaker.new"), speaker_id: z.string(), first_seen_t: z.number() }),
   z.object({ type: z.literal("speaker.merged"), speaker_id: z.string(), into: z.string(), score: z.number() }),
+  // A caption crop the speech service saw change; ocr_text is its local OCR, empty when the strip holds no text.
+  z.object({ type: z.literal("caption.frame"), t: z.number(), ocr_text: z.string(), jpeg_b64: z.string() }),
   z.object({ type: z.literal("session.ended"), reason: z.enum(["stopped", "source_ended", "error"]), message: z.string().default("") }),
 ]);
 export type SpeechEvent = z.infer<typeof SpeechEvent>;
 export type DiarTurnsEvent = Extract<SpeechEvent, { type: "diar.turns" }>;
 export type SpeakerNewEvent = Extract<SpeechEvent, { type: "speaker.new" }>;
 export type SpeakerMergedEvent = Extract<SpeechEvent, { type: "speaker.merged" }>;
+export type CaptionFrameEvent = Extract<SpeechEvent, { type: "caption.frame" }>;
 
 export const StartMessage = z.object({
   session_id: z.string(),
@@ -128,6 +131,8 @@ export const Speaker = z.object({
   name_confidence: z.number().nullable(),
   name_quote: z.string().nullable(),
   name_call_id: z.number().nullable(),
+  name_source: z.enum(["transcript", "caption"]).nullable(),
+  name_frame_id: z.number().nullable(),
 });
 export type Speaker = z.infer<typeof Speaker>;
 
@@ -154,7 +159,33 @@ export const NameProposal = z.object({
 });
 export type NameProposal = z.infer<typeof NameProposal>;
 
-export const SpeakerDetail = z.object({ speaker: Speaker, windows: z.array(WindowRecord), proposals: z.array(NameProposal) });
+export const CaptionKind = z.enum(["person", "headline", "promo", "other", "none"]);
+export type CaptionKind = z.infer<typeof CaptionKind>;
+
+// One judged caption span: a name read on screen, the speech seconds of each speaker under it, and the verdict.
+export const CaptionSpan = z.object({
+  id: z.number(),
+  session_id: z.string(),
+  name: z.string(),
+  title: z.string().nullable(),
+  text: z.string(),
+  t0: z.number(),
+  t1: z.number(),
+  first_frame_id: z.number(),
+  shares: z.record(z.string(), z.number()),
+  speaker_id: z.string().nullable(),
+  status: ProposalStatus,
+  reason: z.string().nullable(),
+  created_at: z.string(),
+});
+export type CaptionSpan = z.infer<typeof CaptionSpan>;
+
+export const SpeakerDetail = z.object({
+  speaker: Speaker,
+  windows: z.array(WindowRecord),
+  proposals: z.array(NameProposal),
+  caption_spans: z.array(CaptionSpan),
+});
 export type SpeakerDetail = z.infer<typeof SpeakerDetail>;
 
 export const TurnsUpdate = z.object({ window: DiarWindow, turns: z.array(Turn) });
@@ -232,6 +263,16 @@ export const NameConfig = z.object({
   name_prompt: z.string().regex(/^v\d+$/).default("v1"),
 });
 export type NameConfig = z.infer<typeof NameConfig>;
+
+// Caption naming settings, read out of session.config like NameConfig. Unknown keys are ignored.
+export const CaptionConfig = z.object({
+  captions: z.boolean().default(true),
+  caption_share: z.number().min(0.5).max(1).default(0.7), // below half, two speakers could both "dominate" a span
+  caption_min_speech_s: z.number().nonnegative().default(3),
+  caption_model: z.string().min(1).default("haiku"),
+  caption_prompt: z.string().regex(/^v\d+$/).default("v1"),
+});
+export type CaptionConfig = z.infer<typeof CaptionConfig>;
 
 export const TopicCount = z.object({ topic: z.string(), count: z.number() });
 export type TopicCount = z.infer<typeof TopicCount>;
